@@ -1,0 +1,15 @@
+# The game, everything extracted or generated from it, and build output. Never commit any of it.
+/build/
+/data/
+PSP_GAME/
+UMD_DATA.BIN
+*.iso
+*.cso
+*.BIN
+*.elf
+*.prx
+*.PRX
+*.ppm
+keys/
+.DS_Store
+__pycache__/
