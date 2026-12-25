@@ -14,6 +14,8 @@ VERSION=$(cat "$ROOT/VERSION")
 "$ROOT/tools/version.sh" check
 [ "${1:-}" != all ] || set -- mac-arm64 mac-x64 windows-x64 windows-x86 windows-arm64 linux-x64 linux-arm64 linux-x86 android-arm64 ios-arm64
 [ $# -gt 0 ] || { sed -n 2,7p "$0"; exit 2; }
+# What Python leaves behind when a kit is tried out holds the paths of this computer.
+tidy() { find "$1" -name __pycache__ -type d -prune -exec rm -rf {} +; }
 clone() { cp -Rc "$1" "$2" 2>/dev/null || cp -R "$1" "$2"; }
 for SYSTEM; do
     FROM=$ROOT/build/player/$SYSTEM KIT=$ROOT/build/kits/$SYSTEM W=$ROOT/build/installers/$SYSTEM
@@ -30,7 +32,7 @@ for SYSTEM; do
         mkdir "$W/disk"
         clone "$FROM/$NAME.app" "$APP"
         rm -rf "$APP/Contents/Resources/game" "$APP/Contents/Resources/kit"
-        clone "$KIT" "$APP/Contents/Resources/kit"
+        clone "$KIT" "$APP/Contents/Resources/kit"; tidy "$APP/Contents/Resources/kit"
         "$ROOT/tools/licenses.sh" "$APP/Contents/Resources/licenses" kit
         find "$APP" -name .DS_Store -delete
         codesign --force --sign "${IDENTITY:--}" "$APP"
@@ -45,7 +47,7 @@ for SYSTEM; do
         mkdir "$W/files"
         cp "$FROM/$NAME.exe" "$W/files/"
         clone "$FROM/fonts" "$W/files/fonts"
-        clone "$KIT" "$W/files/kit"
+        clone "$KIT" "$W/files/kit"; tidy "$W/files/kit"
         "$ROOT/tools/licenses.sh" "$W/files/licenses" kit
         find "$W/files" -name .DS_Store -delete
         cp "$ROOT/platform/windows/installer.nsi" "$ROOT/build/icons/megpoid.ico" "$W/"
@@ -57,7 +59,7 @@ for SYSTEM; do
         mkdir "$W/files"
         cp "$FROM/$NAME" "$FROM/icon.png" "$ROOT/platform/linux/add-to-menu.sh" "$ROOT/platform/linux/uninstall.sh" "$W/files/"
         clone "$FROM/fonts" "$W/files/fonts"
-        clone "$KIT" "$W/files/kit"
+        clone "$KIT" "$W/files/kit"; tidy "$W/files/kit"
         "$ROOT/tools/licenses.sh" "$W/files/licenses" kit
         find "$W/files" -name .DS_Store -delete
         COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --numeric-owner -cf - -C "$W/files" . | xz -T0 -6 > "$W/files.tar.xz"
@@ -83,8 +85,9 @@ for SYSTEM; do
         (cd "$W" && zip -q -9 -r "$TO" Payload)
         CHECK=$W/Payload ;;
     esac
-    [ -z "$(find "$CHECK" -name __pycache__ | grep -v kit/python | head -1)" ] || { echo "leftovers of Python in $CHECK"; exit 1; }
+    [ -z "$(find "$CHECK" -name __pycache__ | head -1)" ] || { echo "leftovers of Python in $CHECK"; exit 1; }
     "$ROOT/build/venv/bin/python3" -I "$ROOT/tools/nothing_of_the_game.py" "$CHECK" || { rm -f "$TO"; exit 1; }
+    "$ROOT/build/venv/bin/python3" -I "$ROOT/tools/no_traces.py" "$CHECK" "$TO" || { rm -f "$TO"; exit 1; }
     rm -rf "${W:?}"
     echo "$SYSTEM: $(du -h "$TO" | cut -f1) $TO"
 done
