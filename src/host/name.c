@@ -43,7 +43,7 @@ void name_ask(void) {
     char now[NAME_SIZE];
     name_chosen(now);
     osk_prompt_text(text_english() ? "Player name" : "プレイヤー名",
-                    text_english() ? "What others see online. Leave it empty for your nickname in the game." : "オンラインで表示される名前です。空欄にするとゲーム内のニックネームになります。",
+                    text_english() ? "Leave empty to use your in-game nickname." : "空欄にするとゲーム内のニックネームになります。",
                     now, NAME_SJIS - 2);
 }
 

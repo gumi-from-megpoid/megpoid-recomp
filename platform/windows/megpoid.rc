@@ -1,16 +1,17 @@
 #include <windows.h>
+#include "version.h"
 1 ICON "megpoid.ico"
 1 RT_MANIFEST "megpoid.manifest"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION MEGPOID_VERSION_NUMBERS
+PRODUCTVERSION MEGPOID_VERSION_NUMBERS
 FILETYPE VFT_APP
 {
     BLOCK "StringFileInfo" { BLOCK "040904b0" {
         VALUE "FileDescription", "Megpoid the Music#"
         VALUE "ProductName", "Megpoid the Music#"
-        VALUE "FileVersion", "1.0"
-        VALUE "ProductVersion", "1.0"
+        VALUE "FileVersion", MEGPOID_VERSION
+        VALUE "ProductVersion", MEGPOID_VERSION
     } }
     BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
 }

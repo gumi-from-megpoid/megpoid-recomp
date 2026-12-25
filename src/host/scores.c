@@ -77,8 +77,8 @@ void scores_ask_server(void) {
     char now[SCORES_URL];
     settings_text(SERVER, now, sizeof now);
     osk_prompt_text(say("Ranking server", "ランキングサーバー"),
-                    *MEGPOID_SCORES_SERVER ? say("The address of a server for the online ranking. Leave it empty for the usual one.", "オンラインランキングのサーバーのアドレスです。空欄にすると標準のサーバーになります。")
-                                           : say("The address of a server for the online ranking, beginning with https://", "オンラインランキングのサーバーのアドレスです（https://で始まります）。"), now, 120);
+                    *MEGPOID_SCORES_SERVER ? say("https://...  Leave empty for the default.", "https://...　空欄で標準のサーバー")
+                                           : say("https://...", "https://..."), now, 120);
 }
 
 int scores_asked_server(void) {
@@ -89,7 +89,7 @@ int scores_asked_server(void) {
     void *pool = pool_in();
     const char *s = str_trim(typed);
     if (*s && !strstr(s, "://")) s = str("https://%s", s);
-    if (*s && !is_address(s)) menu_notice("That is no address: it has to begin with https://", "https://で始まるアドレスを入力してください");
+    if (*s && !is_address(s)) menu_notice("The address must begin with https://", "https://で始まるアドレスを入力してください");
     else {
         settings_set_text(SERVER, s);
         pthread_mutex_lock(&g_lock);
@@ -160,7 +160,7 @@ static void placed(const char *line, const score *sent, int n) {
     for (int i = 0; i < 6; i++) { const char *s = str_cut(&line, "\t"); f[i] = s ? atoi(s) : 0; }
     for (int i = 0; i < n; i++) if (sent[i].song == song && sent[i].level == f[1] && sent[i].fresh) {
         if (f[5]) menu_notice(str("Online ranking: %s of %d", ordinal(f[2]), f[3]), str("オンラインランキング：%d人中%d位", f[3], f[2]));
-        else menu_notice(str("Online ranking: your best is still %s of %d", ordinal(f[2]), f[3]), str("オンラインランキング：自己ベストは%d人中%d位のままです", f[3], f[2]));
+        else menu_notice(str("Online ranking: still %s of %d", ordinal(f[2]), f[3]), str("オンラインランキング：自己ベストは%d人中%d位のままです", f[3], f[2]));
     }
 }
 
@@ -235,8 +235,8 @@ static void forget_now(void *arg) {
         g_top.state = TOP_NOTHING;
         *g_told = 0;
         pthread_mutex_unlock(&g_lock);
-        menu_notice("Your scores have been deleted from the server", "サーバーからスコアを削除しました");
-    } else menu_notice("The server cannot be reached: nothing was deleted", "サーバーに接続できません。削除されていません");
+        menu_notice("Scores deleted", "スコアを削除しました");
+    } else menu_notice("Could not connect. Scores were not deleted", "サーバーに接続できません。削除されていません");
     pool_out(pool);
     changed();
 }
@@ -360,9 +360,9 @@ static void ask_once(void) {
     if (*done || !*url) return;
     dialog d = { .first = 0 };
     snprintf(d.title, sizeof d.title, "%s", say("Online ranking", "オンラインランキング"));
-    snprintf(d.text, sizeof d.text, say("Send your best scores to the online ranking?\n\nEverybody can see them there, with your name: %s.\nYou can change your mind, the name, and delete your scores at any time under Ranking in the main menu.",
-             "ベストスコアをオンラインランキングに送信しますか？\n\nスコアとあなたの名前（%s）は誰でも見ることができます。\n設定や名前の変更、スコアの削除はメインメニューの「ランキング」でいつでもできます。"), g_name);
-    snprintf(d.choice[0], sizeof d.choice[0], "%s", say("Send them", "送信する"));
+    snprintf(d.text, sizeof d.text, say("Upload your best scores to the online ranking?\n\nScores and your name (%s) are public.",
+             "ベストスコアをオンラインランキングに送信しますか？\n\nスコアとあなたの名前（%s）は公開されます。"), g_name);
+    snprintf(d.choice[0], sizeof d.choice[0], "%s", say("Upload", "送信する"));
     snprintf(d.choice[1], sizeof d.choice[1], "%s", say("No", "しない"));
     dialog_open(&d);
     asking = 1;

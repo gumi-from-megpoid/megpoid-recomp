@@ -13,6 +13,7 @@
 #include "settings.h"
 #include "text.h"
 #include "window.h"
+#include "version.h"
 #include "../port/port.h"
 
 #include <pthread.h>
@@ -22,75 +23,59 @@
 
 /* The parts of the page, in units (look.h) from the left and top of its middle 960 by 544. */
 enum { TABS_Y = 60, TAB_W = 186, TAB_H = 28, TAB_GAP = 10, TABS_X = 93, PANEL_X = 60, PANEL_Y = 100, PANEL_W = 840, PANEL_H = 434,
-       ROWS_Y = PANEL_Y + 10, ROW_H = 32, SHOWN = 10, NAME_X = PANEL_X + 18, NAME_W = 330, VALUE_X = NAME_X + NAME_W + 20, VALUE_W = 432, HELP_Y = ROWS_Y + SHOWN * ROW_H + 8 };
+       ROWS_Y = PANEL_Y + 10, ROW_H = 32, SHOWN = 12, NAME_X = PANEL_X + 18, NAME_W = 330, VALUE_X = NAME_X + NAME_W + 20, VALUE_W = 432, FOOT_Y = ROWS_Y + SHOWN * ROW_H + 6 };
 enum { TAB_GRAPHICS, TAB_CONTROLS, TAB_GENERAL, TAB_MODS, TABS };
 
 static const char *say(both b) { return look_say(b); }
 
 typedef struct {
     setting which;
-    both name, help;
+    both name;
     both choice[9];
 } option;
 
-static const both OFF = { "Off", "オフ" }, ON = { "On", "オン" };
+static const both OFF = { "Off", "オフ" }, ON = { "On", "オン" }, UNSAVED = { "Unsaved progress will be lost", "セーブしていない内容は失われます" };
 
 static const option GRAPHICS[] = {
     { SET_RESOLUTION, { "Resolution", "解像度" },
-      { "What the 3D scenes are drawn at. Window size is sharpest for its cost; a fixed one is fitted to the window.",
-        "3D描画の解像度。通常は「ウィンドウに合わせる」がおすすめです。" },
       { { "Window size", "ウィンドウに合わせる" }, { "1x  480 × 272", "1倍  480 × 272" }, { "2x  960 × 544", "2倍  960 × 544" }, { "3x  1440 × 816", "3倍  1440 × 816" },
         { "4x  1920 × 1088", "4倍  1920 × 1088" }, { "5x  2400 × 1360", "5倍  2400 × 1360" }, { "6x  2880 × 1632", "6倍  2880 × 1632" },
         { "7x  3360 × 1904", "7倍  3360 × 1904" }, { "8x  3840 × 2176", "8倍  3840 × 2176" } } },
-    { SET_SUPERSAMPLE, { "Supersampling", "スーパーサンプリング" },
-      { "Draws at twice the resolution each way and scales down. The finest picture, for four times the work.",
-        "縦横2倍で描画してから縮小します。最も高画質ですが、負荷は4倍です。" }, { OFF, { "2x", "2倍" } } },
-    { SET_MSAA, { "Edge smoothing (MSAA)", "アンチエイリアス (MSAA)" },
-      { "Smooths the edges of the 3D models. 4x is cheap on most graphics chips.", "3Dモデルの輪郭のギザギザを滑らかにします。" },
-      { OFF, { "2x", "2x" }, { "4x", "4x" }, { "8x", "8x" } } },
-    { SET_FILTER, { "3D textures", "3Dテクスチャ" },
-      { "How textures of the 3D models are read. Anisotropic also keeps them sharp when seen at an angle.", "3Dモデルのテクスチャの補間方法。異方性は斜めから見ても鮮明です。" },
-      { { "As on the PSP", "PSPと同じ" }, { "Trilinear", "トライリニア" }, { "Anisotropic 16x", "異方性 16x" } } },
+    { SET_SUPERSAMPLE, { "Supersampling", "スーパーサンプリング" }, { OFF, { "2x", "2倍" } } },
+    { SET_MSAA, { "Anti-aliasing (MSAA)", "アンチエイリアス (MSAA)" }, { OFF, { "2x", "2x" }, { "4x", "4x" }, { "8x", "8x" } } },
+    { SET_FILTER, { "Texture filtering", "テクスチャフィルター" }, { { "Original", "オリジナル" }, { "Trilinear", "トライリニア" }, { "Anisotropic 16x", "異方性 16x" } } },
     { SET_FPS, { "Frame rate", "フレームレート" },
-      { "Held steady. The notes are timed to the music, and feel the same at every rate. 30 is as on the PSP.", "一定に保ちます。どの設定でも譜面のタイミングは同じです。30はPSPと同じです。" },
-      { { "30  Original", "30  オリジナル" }, { "60", "60" }, { "90", "90" }, { "120", "120" }, { "144", "144" }, { "165", "165" }, { "240", "240" }, { "The display's", "ディスプレイに合わせる" } } },
-    { SET_SMOOTH, { "Smooth motion", "なめらかな動き" },
-      { "Above 60 frames a second: draws the movement between two frames of the game's, which are 60. Notes move smoothly in any case.", "60fpsを超える設定で、ゲーム本体（60fps）の間の動きを補間します。譜面は常に滑らかです。" }, { OFF, ON } },
-    { SET_VSYNC, { "Vertical sync", "垂直同期" },
-      { "Keeps step with the display. Off shows frames as soon as they are ready, for the least delay.", "ディスプレイと同期します。オフにすると遅延が減ります。" }, { OFF, ON } },
-    { SET_GRAPHICS, { "Text and buttons", "文字とボタン" },
-      { "High definition replaces the game's small letters, icons and labels with newly drawn ones.", "文字、アイコン、ラベルを高解像度で描き直します。" },
-      { { "Original", "オリジナル" }, { "High definition", "高解像度" } } },
-    { SET_ASPECT, { "Picture shape", "画面の形" }, { "The PSP's screen is 480 by 272. Filling the window stretches it.", "PSPの画面は480×272です。「全体」は引き伸ばします。" },
-      { { "PSP (30:17)", "PSP (30:17)" }, { "Fill the window", "ウィンドウ全体" } } },
+      { { "30  Original", "30  オリジナル" }, { "60", "60" }, { "90", "90" }, { "120", "120" }, { "144", "144" }, { "165", "165" }, { "240", "240" }, { "Match display", "ディスプレイに合わせる" } } },
+    { SET_SMOOTH, { "Frame interpolation", "フレーム補間" }, { OFF, ON } },
+    { SET_VSYNC, { "V-Sync", "垂直同期" }, { OFF, ON } },
+    { SET_GRAPHICS, { "Text and buttons", "文字とボタン" }, { { "Original", "オリジナル" }, { "High definition", "高解像度" } } },
+    { SET_ASPECT, { "Aspect ratio", "画面比率" }, { { "PSP (30:17)", "PSP (30:17)" }, { "Stretch to window", "ウィンドウ全体" } } },
 #ifndef PORT_PHONE
-    { SET_FULLSCREEN, { "Full screen", "フルスクリーン" }, { "F11 switches it at any time.", "F11キーでいつでも切り替えられます。" }, { OFF, ON } },
+    { SET_FULLSCREEN, { "Full screen (F11)", "フルスクリーン (F11)" }, { OFF, ON } },
 #endif
-    { SET_SHOW_FPS, { "Frame counter", "フレームカウンター" }, { "Frames shown each second, and how many of them the game made.", "毎秒の表示フレーム数と、ゲーム本体のフレーム数を表示します。" }, { OFF, ON } },
+    { SET_SHOW_FPS, { "Show FPS", "FPS表示" }, { OFF, ON } },
 };
 static const option GENERAL[] = {
-    { SET_LANGUAGE, { "Language", "言語 / Language" }, { "The language of the game and of these pages. F2 switches it at any time.", "ゲームとこの画面の言語。F2キーでいつでも切り替えられます。" },
-      { { "日本語", "日本語" }, { "English", "English" } } },
-    { SET_LYRICS, { "Song lyrics", "歌詞" }, { "How the words of the songs are written. For English, put it in the files of the folder \"lyrics\"; lines without it show romaji.",
-      "歌詞の表示方法。英語は「lyrics」フォルダのファイルに書き込むと表示されます。ない行はローマ字になります。" }, { { "Japanese", "日本語" }, { "Romaji", "ローマ字" }, { "English", "英語" } } },
-    { SET_SUBTITLES, { "Subtitles", "字幕" }, { "Shows what GUMI says at the foot of the window.", "GUMIの声を画面の下に字幕で表示します。" }, { OFF, ON } },
-    { SET_ICONS, { "Button pictures", "ボタン表示" }, { "Which buttons the game shows. Automatic follows whatever you used last.", "ゲーム内のボタン表示。自動は最後に使った機器に合わせます。" },
+#ifdef PORT_PHONE
+    { SET_LANGUAGE, { "Language", "言語 / Language" }, { { "日本語", "日本語" }, { "English", "English" } } },
+#else
+    { SET_LANGUAGE, { "Language (F2)", "言語 / Language (F2)" }, { { "日本語", "日本語" }, { "English", "English" } } },
+#endif
+    { SET_LYRICS, { "Song lyrics", "歌詞" }, { { "Japanese", "日本語" }, { "Romaji", "ローマ字" }, { "English", "英語" } } },
+    { SET_SUBTITLES, { "Subtitles", "字幕" }, { OFF, ON } },
+    { SET_ICONS, { "Button icons", "ボタン表示" },
       { { "Automatic", "自動" }, { "PlayStation", "PlayStation" }, { "Xbox", "Xbox" }, { "Nintendo", "Nintendo" }, { "Keyboard", "キーボード" } } },
 #ifdef PORT_PHONE
-    { SET_TOUCH, { "On-screen buttons", "画面のボタン" }, { "Buttons to touch. Automatic hides them while a controller is used.", "タッチ用のボタン。自動ではコントローラー使用中に隠れます。" },
-      { { "Automatic", "自動" }, { "Always", "常に表示" }, OFF } },
-    { SET_TOUCH_SIZE, { "Button size", "ボタンの大きさ" }, { "How large the buttons on the screen are.", "画面のボタンの大きさ。" }, { { "Small", "小" }, { "Medium", "中" }, { "Large", "大" } } },
-    { SET_TOUCH_ALPHA, { "Button opacity", "ボタンの濃さ" }, { "How much of the picture shows through the buttons.", "画面のボタンの透け具合。" }, { { "Faint", "薄い" }, { "Medium", "ふつう" }, { "Strong", "濃い" } } },
+    { SET_TOUCH, { "On-screen buttons", "画面のボタン" }, { { "Automatic", "自動" }, { "Always", "常に表示" }, OFF } },
+    { SET_TOUCH_SIZE, { "Button size", "ボタンの大きさ" }, { { "Small", "小" }, { "Medium", "中" }, { "Large", "大" } } },
+    { SET_TOUCH_ALPHA, { "Button opacity", "ボタンの濃さ" }, { { "Low", "薄い" }, { "Medium", "ふつう" }, { "High", "濃い" } } },
 #else
-    { SET_DISCORD, { "Discord status", "Discordステータス" }, { "Shows on Discord whether you are in the menus or in a song, with your progress and score.", "メニュー中か演奏中か、曲の進み具合とスコアをDiscordに表示します。" }, { OFF, ON } },
+    { SET_DISCORD, { "Discord status", "Discordステータス" }, { OFF, ON } },
 #endif
-    { SET_SCORES, { "Upload high scores", "ハイスコアの送信" }, { "Sends the best score of each song you clear to the online ranking, with your player name. Everybody can see them. See Ranking in the main menu.",
-      "クリアした曲のベストスコアをプレイヤー名と一緒にオンラインランキングへ送信します。誰でも見ることができます。" }, { OFF, ON } },
-    { SET_UNLOCK, { "Unlock everything", "すべて解放" }, { "For testing: opens every song, difficulty, outfit, item, title and gallery picture. Your saved game keeps what you have really earned.",
-      "テスト用：曲、難易度、衣装、アイテム、称号、ギャラリーをすべて使えます。セーブデータには本来の進行だけが残ります。" }, { OFF, ON } },
+    { SET_SCORES, { "Upload high scores (public)", "ハイスコアの送信（公開）" }, { OFF, ON } },
+    { SET_UNLOCK, { "Unlock everything", "すべて解放" }, { OFF, ON } },
 };
-static const option DUMP = { SET_DUMP, { "Save the game's textures", "テクスチャを保存" }, { "For making mods: writes each texture the game shows to the folder \"textures\" beside \"mods\", under the name that replaces it.",
-    "MOD制作用。表示されたテクスチャを「textures」フォルダに保存します。" }, { OFF, ON } };
+static const option DUMP = { SET_DUMP, { "Dump textures", "テクスチャを保存" }, { OFF, ON } };
 enum { OPTIONS_G = sizeof GRAPHICS / sizeof *GRAPHICS, OPTIONS_N = sizeof GENERAL / sizeof *GENERAL };
 enum {
     ACT_NAME = OPTIONS_N, ACT_SERVER,
@@ -271,13 +256,13 @@ static void draw_row(CGContextRef c, int row, CGFloat y) {
         char url[SCORES_URL];
         scores_server(url);
         name = say((both){ "Ranking server", "ランキングサーバー" });
-        value = *url ? str("%s", strstr(url, "://") + 3) : say((both){ "None yet", "未設定" });
+        value = *url ? str("%s", strstr(url, "://") + 3) : say((both){ "Not set", "未設定" });
     }
 #if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
-    else if (g_tab == TAB_GENERAL && row == ACT_SETUP) name = say((both){ "Setup and consoles", "セットアップ・ゲーム機版" });
+    else if (g_tab == TAB_GENERAL && row == ACT_SETUP) { name = say((both){ "Setup and consoles", "セットアップ・ゲーム機版" }); value = say(UNSAVED); }
 #endif
-    else if (g_tab == TAB_GENERAL) name = say((both){ "Quit the game", "ゲームを終了" });
-    else if (g_tab == TAB_GRAPHICS) { name = say((both){ "Find the best settings", "最適な設定を探す" }); value = say((both){ "Start the test", "テストを開始" }); }
+    else if (g_tab == TAB_GENERAL) { name = say((both){ "Quit the game", "ゲームを終了" }); value = say(UNSAVED); }
+    else if (g_tab == TAB_GRAPHICS) { name = say((both){ "Auto-detect settings", "最適な設定を探す" }); value = say((both){ "Start", "開始" }); }
     else if (row < mods_count()) { name = mods_info(row)->name; value = say(mods_info(row)->on ? ON : OFF); }
     else name = say((both){ "Open the mods folder", "MODフォルダを開く" });
     look_name(c, name, NAME_X, top, NAME_W, h, here);
@@ -286,39 +271,22 @@ static void draw_row(CGContextRef c, int row, CGFloat y) {
     put(c, value, middle, base, 17, ART_BOLD, WHITE, AT_MIDDLE, VALUE_W - 70);
 }
 
-static const char *help(void) {
+/* What there is to know of the chosen row, at the foot of the page. */
+static const char *state(void) {
     const option *o = option_at(g_row);
-    if (o && o->which == SET_DISCORD) return str("%s %s", say(o->help), discord_status(text_english()));
-    if (o && o->which == SET_FPS) return str(text_english() ? "%s Yours: %.0f Hz." : "%s 現在: %.0f Hz", say(o->help), window_refresh());
+    if (o && o->which == SET_RESOLUTION) return window_renderer();
+    if (o && o->which == SET_DISCORD) return discord_status(text_english());
+    if (o && o->which == SET_FPS) return str("%.0f Hz", window_refresh());
     if (o && o->which == SET_LYRICS) {
         int english, all;
         lyric_count(&english, &all);
-        return str(text_english() ? "%s Songs with English: %d of %d." : "%s 英語のある曲: %d/%d", say(o->help), english, all);
-    }
-    if (o) return say(o->help);
-    if (g_tab == TAB_GRAPHICS) return str(text_english() ? "Plays a song by itself for about a minute, and picks the finest picture this device draws without ever missing a frame at %.0f Hz."
-                                                         : "曲を自動で約1分間再生し、%.0f Hzで1フレームも落とさずに描ける最高の画質を選びます。", window_refresh());
-    if (g_tab == TAB_GENERAL && g_row == ACT_SERVER) return say((both){ "Where the online ranking is. Players who use the same server see each other's scores.", "オンラインランキングのサーバーです。同じサーバーを使うプレイヤー同士でスコアを競えます。" });
-    if (g_tab == TAB_GENERAL && g_row == ACT_NAME) return say((both){ "What others see online, in VS, in co-op and in the ranking. It does not change the nickname in the game.", "オンラインの対戦、協力プレイ、ランキングで表示される名前です。ゲーム内のニックネームは変わりません。" });
-#if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
-    if (g_tab == TAB_GENERAL && g_row == ACT_SETUP) return say((both){ "Closes the game and opens the setup: another disc image, recompiling, and versions for the 3DS and the PS2. What has not been saved is lost.",
-                                                                       "ゲームを終了してセットアップを開きます。ディスクイメージの変更、再コンパイル、3DS版とPS2版の作成ができます。セーブしていない内容は失われます。" });
-#endif
-    if (g_tab == TAB_GENERAL) return say((both){ "Closes the program. What has not been saved is lost.", "プログラムを終了します。セーブしていない内容は失われます。" });
-    if (g_tab == TAB_CONTROLS) {
-        if (input_capturing()) return say(g_column ? (both){ "Press the controller's button, or Esc to leave it as it is.", "コントローラーのボタンを押してください。Escで取り消し。" }
-                                                   : (both){ "Press the key.", "キーを押してください。" });
-        const char *pad = *input_pad_name() ? input_pad_name() : say((both){ "none connected", "未接続" });
-        return str(text_english() ? "Left the keyboard, right the controller (%s). Confirm, then press the new button; two that clash swap places."
-                                                         : "左がキーボード、右がコントローラー（%s）です。決定してから新しいボタンを押します。", pad);
+        return str(text_english() ? "English lyrics: %d/%d" : "英語の歌詞：%d/%d", english, all);
     }
     if (g_tab == TAB_MODS) {
-        if (g_row > mods_count()) return mods_count() ? say((both){ "Put mods here, each in a folder of its own. New ones are found when the game starts.", "MODは1つずつフォルダに入れてここに置きます。次回起動時に読み込まれます。" })
-                                                       : say((both){ "No mods yet. Put each in a folder of its own here, then start the game again.", "MODはまだありません。フォルダごとここに置いて再起動してください。" });
+        const char *again = mods_need_restart() ? say((both){ "Restart to apply", "再起動後に反映" }) : "";
+        if (g_row >= mods_count()) return *again || mods_count() ? again : say((both){ "No mods installed", "MODはありません" });
         const mod_info *m = mods_info(g_row);
-        const char *what = str(text_english() ? "Files: %d, songs: %d, textures: %d." : "ファイル %d、曲 %d、テクスチャ %d。", m->files, m->songs, m->pictures);
-        return str("%s %s%s", m->about, what,
-                mods_need_restart() ? say((both){ " Start the game again to apply the change.", " 変更は再起動後に反映されます。" }) : "");
+        return str("%s%s%s", m->about, *m->about && *again ? "  ·  " : "", again);
     }
     return "";
 }
@@ -344,11 +312,12 @@ static void draw_page(CGContextRef c, const look_page *p) {
         box(c, x, ROWS_Y + 3, 6, all, 3, LOOK_GREY);
         box(c, x, ROWS_Y + 3 + (all - part) * g_scroll / (n - SHOWN), 6, part, 3, LOOK_PALE);
     }
-    look_line(c, PANEL_X + 14, HELP_Y, PANEL_W - 28);
-    put_lines(c, help(), NAME_X, HELP_Y + 25, 16, WHITE, PANEL_W - 40, 3);
-    if (g_tab == TAB_GRAPHICS && !g_row) put(c, window_renderer(), PANEL_X + PANEL_W - 18, PANEL_Y + PANEL_H - 12, 13, ART_MEDIUM, LOOK_PALE, AT_RIGHT, PANEL_W - 40);
-    if (g_tab == TAB_CONTROLS) for (int pad = 0; pad < 2; pad++)
-        put(c, say(pad ? (both){ "Controller", "コントローラー" } : (both){ "Keyboard", "キーボード" }), VALUE_X + VALUE_W * (pad ? 0.75 : 0.25), PANEL_Y + PANEL_H - 12, 13, ART_BOLD, LOOK_PALE, AT_MIDDLE, 200);
+    look_line(c, PANEL_X + 14, FOOT_Y, PANEL_W - 28);
+    put(c, "v" MEGPOID_VERSION, NAME_X, FOOT_Y + 25, 15, ART_BOLD, LOOK_PALE, AT_LEFT, 200);
+    if (g_tab != TAB_CONTROLS) put(c, state(), PANEL_X + PANEL_W - 18, FOOT_Y + 25, 15, ART_MEDIUM, WHITE, AT_RIGHT, PANEL_W - 260);
+    else for (int pad = 0; pad < 2; pad++)
+        put(c, !pad ? say((both){ "Keyboard", "キーボード" }) : *input_pad_name() ? input_pad_name() : say((both){ "Controller", "コントローラー" }),
+            VALUE_X + VALUE_W * (pad ? 0.75 : 0.25), FOOT_Y + 25, 14, ART_BOLD, LOOK_PALE, AT_MIDDLE, VALUE_W / 2.0 - 12);
     CGContextRestoreGState(c);
 }
 

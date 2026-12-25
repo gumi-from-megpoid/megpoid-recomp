@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 O=build/console/3ds/art; T=console/3ds; P=third_party/plutovg
-[ "$O/lower_art.c" -nt console/tools/lower_art.c ] && [ "$O/lower_art.c" -nt $T/lower_text.h ] && [ "$O/lower_art.c" -nt $T/lower_chars.txt ] && exit 0
+[ "$O/lower_art.c" -nt console/tools/lower_art.c ] && [ "$O/lower_art.c" -nt $T/lower_text.h ] && [ "$O/lower_art.c" -nt $T/lower_chars.txt ] && [ "$O/lower_art.c" -nt src/art/logo.h ] && exit 0
 mkdir -p "$O"
 python3 -I - "$T/lower_chars.txt" "$O/lower_sjis.h" <<'P'
 import sys

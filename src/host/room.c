@@ -45,8 +45,8 @@ static int chosen(void) {
 
 static void tell_code(void) {
     char text[512];
-    snprintf(text, sizeof text, say("%s\n\nThis code is on the clipboard. Send it to up to three friends:\nthey choose Online Play, %s, Join, and enter it.",
-                                    "%s\n\nコピー済みのこのコードを友達（3人まで）に送ってください。\n友達はオンラインプレイの「%s」で参加を選び、入力します。"), g_code, session_players() ? say("Co-op", "協力プレイ") : "VS");
+    snprintf(text, sizeof text, say("%s\n\nCopied to the clipboard.\nTo join: Online Play > %s > Join a room > Enter a code",
+                                    "%s\n\nコピーしました。\n参加方法：オンラインプレイ ＞ %s ＞ 参加する ＞ コードを入力"), g_code, session_players() ? say("Co-op", "協力プレイ") : "VS");
     dialog_copy(g_code);
     open3(say("Your room is open", "ルームを開きました"), text, "OK", say("A friend can't join", "友達が入れないとき"));
     go(TELLING);
@@ -86,7 +86,7 @@ void room_left(const char *name) {
 
 static void ask(void) {
     open3(say("Join a friend", "友達のルームに参加"),
-          say("Enter the code of your friend's room, or look for rooms on this network.", "友達のルームのコードを入力するか、\nこのネットワークのルームを探します。"),
+          "",
           say("Enter a code", "コードを入力"), say("Look nearby", "近くを探す"));
     go(ASKING);
 }
@@ -109,7 +109,7 @@ static void type(int next, const char *title, const char *hint) {
     go(next);
 }
 static void type_code(void) {
-    type(TYPING, say("Room code", "ルームのコード"), say("Paste or type the code your friend sent you.", "友達から届いたコードを貼り付けるか、入力してください。"));
+    type(TYPING, say("Room code", "ルームのコード"), say("ABCDE-FGHJK-MNPQR-STVWX", "ABCDE-FGHJK-MNPQR-STVWX"));
 }
 
 /* Neither router lets the other side in: with this, both knock at the same time and both open. */
@@ -118,12 +118,12 @@ static void help(void) {
     link_reply(reply);
     if (*reply) {
         dialog_copy(reply);
-        snprintf(text, sizeof text, say("Your friend's router is not letting you in yet. Send your friend this code, which is on the clipboard:\n%s\n"
-                                        "They press Triangle in their room, choose \"A friend can't join\" and enter it. Keep this open meanwhile.",
-                                        "ルームに届きません。コピー済みの次のコードを友達に送ってください。\n%s\n"
-                                        "友達は△を押し、「友達が入れないとき」を選んで入力します。\nこのまま待っていてください。"), reply);
-    } else snprintf(text, sizeof text, "%s", say("There is no answer from the room. Is it still open, and are you both online?", "ルームから応答がありません。ルームが開いているか、\nインターネットに接続しているか確認してください。"));
-    open3(say("Trying to reach the room...", "ルームに接続しています…"), text, say("Stop", "やめる"), "");
+        snprintf(text, sizeof text, say("Could not connect directly. Send this code to your friend (copied):\n%s\n"
+                                        "They enter it under Triangle > A friend can't join.",
+                                        "直接接続できません。次のコードを友達に送ってください（コピー済み）。\n%s\n"
+                                        "入力場所：△ ＞ 友達が入れないとき"), reply);
+    } else snprintf(text, sizeof text, "%s", say("No answer from the room.", "ルームから応答がありません。"));
+    open3(say("Connecting...", "ルームに接続しています…"), text, say("Stop", "やめる"), "");
     go(HELPING);
 }
 
@@ -150,7 +150,7 @@ void room_step(int lobby) {
         if (!a) { if (g_versus) ask(); else look(""); }
         else if (link_code_ok(typed)) look(typed);
         else {
-            open3(say("Room code", "ルームのコード"), say("That is not a room's code. They look like this:\nABCDE-FGHJK-MNPQR-STVWX", "ルームのコードではありません。コードは次のような形です。\nABCDE-FGHJK-MNPQR-STVWX"),
+            open3(say("Room code", "ルームのコード"), say("Invalid code.\nFormat: ABCDE-FGHJK-MNPQR-STVWX", "コードが正しくありません。\n形式：ABCDE-FGHJK-MNPQR-STVWX"),
                   say("Try again", "もう一度"), say("Look nearby", "近くを探す"));
             go(WRONG);
         }
@@ -171,14 +171,14 @@ void room_step(int lobby) {
     case TELLING:
         if ((a = chosen()) == DIALOG_WAITING) break;
         if (a == 1) {
-            type(REPLYING, say("Your friend's code", "友達のコード"), say("If a friend can't get in, their copy shows them a short code. Enter it here.", "入れない友達の画面に出る短いコードを入力してください。"));
+            type(REPLYING, say("Your friend's code", "友達のコード"), say("The code shown on your friend's screen", "友達の画面に出ているコード"));
         } else go(NOTHING);
         break;
     case REPLYING:
         if ((a = osk_prompted(typed, sizeof typed)) < 0) break;
         if (!a) { go(NOTHING); break; }
-        if (link_reach(typed)) menu_notice("Letting your friend in", "友達を待っています");
-        else { dialog_tell(say("Your friend's code", "友達のコード"), say("That is not a code of a friend's. They look like this:\nABCDE-FGHJK", "友達のコードではありません。次のような形です。\nABCDE-FGHJK")); }
+        if (link_reach(typed)) menu_notice("Waiting for your friend", "友達を待っています");
+        else { dialog_tell(say("Your friend's code", "友達のコード"), say("Invalid code.\nFormat: ABCDE-FGHJK", "コードが正しくありません。\n形式：ABCDE-FGHJK")); }
         go(NOTHING);
         break;
     default: go(NOTHING);
@@ -187,7 +187,7 @@ void room_step(int lobby) {
     if (!lobby) { if (*g_code && g_told) dialog_line(""); return; }
     if (!*g_code) {
         link_code(g_code);
-        if (!*g_code) { dialog_line(say("Preparing the room's code...", "ルームのコードを準備しています…")); return; }
+        if (!*g_code) { dialog_line(say("Creating the room code...", "ルームのコードを準備しています…")); return; }
     }
     if (!g_told && !dialog_is_open() && g_at == NOTHING) { g_told = 1; tell_code(); }
     const input_sign s = input_sign_of(IN_TRIANGLE);

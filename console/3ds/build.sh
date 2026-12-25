@@ -28,7 +28,7 @@ for f in console/arm/bridge.s console/rt/*.c console/3ds/*.c; do n=$O/$(basename
 [ -f "$O/game.o" ] || exit 1
 $CC -specs=3dsx.specs -g $A -Wl,--gc-sections -Wl,-Map,"$O/map" -o "$OUT/megpoid.elf" "$O"/*.o -L$CTR/lib -lcitro3d -lctru -lm
 V=${SCRIPT:+-script}; [ -z "${HW:-}" ] || V=-hw
-smdhtool --create "Megpoid the Music#" "Megpoid the Music# for the 3DS" "megpoid-recomp" build/icons/icon48.png "$OUT/megpoid.smdh"
+smdhtool --create "Megpoid the Music#" "Megpoid the Music# for the 3DS, v$(cat VERSION)" "megpoid-recomp" build/icons/icon48.png "$OUT/megpoid.smdh"
 3dsxtool "$OUT/megpoid.elf" "$OUT/megpoid$V.3dsx" --smdh="$OUT/megpoid.smdh"
 if [ -n "${HW:-}" ] && { [ ! -f "$OUT/megpoid-link.3dsx" ] || [ console/3ds/link/agent.c -nt "$OUT/megpoid-link.3dsx" ] || [ console/3ds/link/chain.h -nt "$OUT/megpoid-link.3dsx" ]; }; then   # what the tests on a real console talk to
     $CC $A -O2 -Wall -Wextra -mword-relocations -D__3DS__ -I$CTR/include -specs=3dsx.specs console/3ds/link/agent.c -o "$O/link.elf" -L$CTR/lib -lctru -lm

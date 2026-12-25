@@ -82,6 +82,16 @@ static void draw_mask(const uint8_t *px, int w, int h, int x, int y, uint32_t c,
 }
 void draw_shape(int shape, int x, int y, uint32_t c, int a) { const art_shape *s = &ART_SHAPE[shape]; draw_mask(ART_PIXELS + s->at, s->w, s->h, x, y, c, a); }
 void draw_shape_middle(int shape, int x, int y, uint32_t c, int a) { draw_shape(shape, x - ART_SHAPE[shape].w / 2, y - ART_SHAPE[shape].h / 2, c, a); }
+void draw_logo(int small, int x, int y) {
+    const art_picture *s = &ART_LOGO[small];
+    int x0 = x, y0 = y, x1 = x + s->w, y1 = y + s->h;
+    if (!cut(&x0, &y0, &x1, &y1)) return;
+    for (int i = x0; i < x1; i++) {
+        uint8_t *p = at(i, y1 - 1);
+        const uint8_t *m = ART_PIXELS + s->at + ((y1 - 1 - y) * s->w + i - x) * 4;
+        for (int j = y0; j < y1; j++, p += 3, m -= s->w * 4) for (int k = 0; k < 3; k++) p[k] = (uint8_t)(m[k] + p[k] * (255 - m[3]) / 255);
+    }
+}
 
 /* ---- text */
 static uint32_t next(const char **s) {

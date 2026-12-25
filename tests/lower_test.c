@@ -171,6 +171,7 @@ int main(int argc, char **argv) {
         SHOW("8-result", e);
         v.held = B_CIRCLE;
         SHOW("9-page", { .place = L_PAGE, .page = 800 });
+        SHOW("9-title", { .place = L_PAGE, .page = 150 });
         v.held = 0;
         SHOW("9-shop", { .place = L_HOME, .page = 600, .items = 5, .item = 3 });
         SHOW("9-room", { .place = L_PAGE, .page = 400 });

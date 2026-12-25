@@ -1,12 +1,102 @@
+<p align="center"><img src="src/art/logo.svg" alt="Megpoid the Music#" width="560"></p>
+
 # Megpoid the Music# Recomp
 
-Static recompilation of *Megpoid the Music#* (PSP, ULJM06226) for macOS, Windows, Linux, Android, iOS, the
-Nintendo 3DS and the PlayStation 2, in the manner of [ProjectDivaRecomp](https://github.com/Rhalekey/ProjectDivaRecomp) and on the same
-toolkit, [psprecomp](https://github.com/Rhalekey/psprecomp). The game's 9,942 functions are turned
-into C and compiled to a native program; the PSP's firmware, graphics and sound are replaced by a
-host written for it.
+*Megpoid the Music#* (PSP, ULJM06226) as a native program for macOS, Windows, Linux, Android, iOS, the
+Nintendo 3DS and the PlayStation 2. In English or Japanese, in high definition, at 60 frames a second or more, with
+online play for four.
 
-You need your own copy of the game. Nothing from it is in this repository.
+![Ten-Faced on Expert](docs/images/expert.webp)
+
+You need your own copy of the game: the program asks for your disc image when it first starts. None of the game's files or code are
+in this repository or in the installers. See [Installing](#installing).
+
+This is a static recompilation in the manner of [ProjectDivaRecomp](https://github.com/Rhalekey/ProjectDivaRecomp), on the same
+toolkit, [psprecomp](https://github.com/Rhalekey/psprecomp). The game's 9,942 functions are turned into C and compiled to a
+native program; the PSP's firmware, graphics and sound are replaced by a host written for it.
+
+**Contents:** [Features](#features) · [Systems](#systems) · [Installing](#installing) · [State](#state) ·
+[Building](#building) · [Controls](#controls) · [Playing online](#playing-online) · [Online ranking](#online-ranking) ·
+[Settings](#settings) · [English](#english) · [Discord](#discord) · [Mods](#mods) · [For testing](#for-testing) ·
+[How it works](#how-it-works) · [Testing](#testing)
+
+## Features
+
+### Sharp at any size, 60 frames a second and up
+
+Everything is drawn at the size of the window, with menu text and buttons redrawn in high definition. The first setting is a
+steady 60 frames a second; 30 as on the PSP, and up to 240 if the display has it, are there too. The timing of the notes is the same at all
+of them. More under [Frame rate](#frame-rate).
+
+![Love Will Surely Soar☆ on Challenge](docs/images/challenge.webp)
+
+![The results of a song played without a miss](docs/images/result.webp)
+
+| PSP resolution, 480x272 | This version |
+|---|---|
+| ![The song list at the PSP's resolution](docs/images/songs-psp.webp) | ![The song list in high definition](docs/images/songs.webp) |
+
+### VS for up to four players
+
+Everybody plays the same song over the internet or on one network, and sees what the others hit and miss. One player opens a room and sends its code; there is
+no account. The game's own co-op works online too. More under [Playing online](#playing-online).
+
+![Four players in VS](docs/images/vs.webp)
+
+| Voting for the next song | The result |
+|---|---|
+| ![The room of a VS game](docs/images/vs-room.webp) | ![The result of a VS game](docs/images/vs-result.webp) |
+
+### English and Japanese
+
+Menus, messages, items, conversation and the diary are translated, and F2 switches the language at any time. Song lyrics can be shown in Japanese or romaji,
+or in English if you add them, and what GUMI says has subtitles. More under [English](#english).
+
+| English | Japanese |
+|---|---|
+| ![The main menu in English](docs/images/menu-en.webp) | ![The main menu in Japanese](docs/images/menu-ja.webp) |
+
+### GUMI's Room
+
+Talk to GUMI, give presents, change outfits and furnish the room.
+
+![Placing a double bass in GUMI's Room](docs/images/room.webp)
+
+| Things to say | GUMI's answer, with a subtitle |
+|---|---|
+| ![Choosing what to say to GUMI](docs/images/talk.webp) | ![GUMI answers: Not bad, I guess.](docs/images/gumi.webp) |
+
+### Keyboard, controllers and touch
+
+Every button can be changed. The game shows the buttons of what you play with: Xbox, PlayStation, Nintendo or the keyboard. Phones and tablets have
+buttons on the screen. More under [Controls](#controls).
+
+| Controls in Settings | Buttons on a touch screen |
+|---|---|
+| ![The Controls page of Settings](docs/images/controls.webp) | ![A song with buttons on the screen](docs/images/touch.webp) |
+
+### Graphics settings
+
+Resolution, supersampling, anti-aliasing, texture filtering, frame rate and more, or "Auto-detect settings", which tries out
+what the device can do. More under [Settings](#settings).
+
+![The Graphics page of Settings](docs/images/graphics.webp)
+
+### Nintendo 3DS and PlayStation 2
+
+Versions for the original and the New 3DS and for the PS2 can be built from your disc. The 3DS's lower screen has touch menus, song cards
+and pads to play on.
+
+| Choosing a song on the 3DS | Playing |
+|---|---|
+| ![Both screens of the 3DS with the list of songs](docs/images/3ds-songs.webp) | ![Both screens of the 3DS during a song](docs/images/3ds.webp) |
+
+### And also
+
+- **[Online ranking](#online-ranking)** of everybody's best scores, for those who want to send theirs.
+- **[Mods](#mods)**: your own songs, textures and models.
+- **[Discord](#discord)**: your status shows the song and the score.
+- **Unlock everything**, a switch in [Settings](#settings) that leaves your saved game as it is.
 
 ## Systems
 
@@ -17,8 +107,8 @@ You need your own copy of the game. Nothing from it is in this repository.
 | Linux | x64, x86, arm64 | Vulkan | Ubuntu 24.04 in a virtual machine, with a software Vulkan driver; x86 only in part, through qemu |
 | Android 8 or later | arm64 | Vulkan | The emulator |
 | iOS and iPadOS 17 or later | arm64 | Metal | Xcode's simulator, as an iPhone and an iPad; not yet on a device |
-| Nintendo 3DS with homebrew | original and New | PICA200 | The emulator Azahar, with sound from a console's `dspfirm.cdc` |
-| PlayStation 2 with homebrew | | GS and VU1 | The emulators Play! and PCSX2, the latter with a console's BIOS |
+| Nintendo 3DS with homebrew | original and New | PICA200 | An original 3DS XL and a New 3DS XL, and the emulator Azahar |
+| PlayStation 2 with homebrew | | GS and VU1 | A PlayStation 2, and the emulators Play! and PCSX2 |
 
 The first five are the same program, and all that follows is about them. The 3DS and PS2 versions are the
 game in English or Japanese, without the online play, mods and menus added here. They start in the console's own language,
@@ -53,7 +143,7 @@ be built on 32-bit Linux, and there the program python3 has to be installed for 
 | Part | State |
 |---|---|
 | Opening movie, title, menus | Work |
-| Rhythm game | Plays, with character, stage, notes, lyrics, score and results. One song played to the end and cleared |
+| Rhythm game | Works: character, stage, notes, lyrics, score and results. Not every song has been played to the end |
 | GUMI's Room | Works: talking, presents, outfits, gallery, player, diary, and placing, moving and clearing what is on the walls, the floor and the shelf |
 | My Data | Opens and draws |
 | Saving and loading | Work, from Save/Load in the menu too; saves are kept in `data/ms` |
@@ -66,7 +156,7 @@ be built on 32-bit Linux, and there the program python3 has to be installed for 
 | Downloaded songs, data install | Not supported. Their menus are taken out |
 | Graphics | Drawn as sharp as the window is large, with menu text and buttons redrawn in high definition, at a steady 60 frames a second, or up to what the display has |
 | Controllers | Xbox, PlayStation and Nintendo, and the keyboard. The game shows the buttons of the one in use |
-| Discord | Shows the menu or song, how far it is and the score. Needs an ID built in once by the maintainer, see below |
+| Discord | Shows the menu or song, how far it is and the score. See below |
 | Mods | Textures, models and songs |
 | Sound | Music and effects, with every feature of the PSP's sound chip, reverb and noise included |
 | Language | English and Japanese, switched while playing. English at first, unless the system is in Japanese |
@@ -147,6 +237,10 @@ A save has the same form everywhere: copy its folder in `ms/PSP/SAVEDATA`.
     tools/kit_consoles.sh; tools/kit_ps2dev.sh  once: what the player's computer needs for the 3DS and PS2 versions
     tools/kit.sh windows-x64                    what it needs to recompile the game: a C compiler, Python and the recompiler
     tools/installer.sh windows-x64              dist/installers
+
+`tools/version.sh 1.2.0` sets the version, which is in the file `VERSION`. Settings shows it at the foot, and every installer carries it.
+After committing, `tools/version.sh tag` makes the git tag `v1.2.0`; `git push origin main v1.2.0` puts both on GitHub. `installer.sh`
+refuses a version whose tag is already on another commit.
 
 Phones need no kit. The kit has to be made again whenever `installer.sh` says so. Each installer is searched for parts of the game
 (`tools/nothing_of_the_game.py`) before it is done.
@@ -235,17 +329,16 @@ your name, the score, the combo and the judgements. Without a connection they ar
 page changes the name and deletes everything of yours from the server.
 
 The scores are kept by a server that somebody has to run, a Cloudflare Worker that fits the free plan: see `server/README.md`. Its address
-is built in with `src/host/scores_server.h`. Until that is filled in, or for a server of your own, enter one under "Ranking server" in
-Settings.
+is built in with `src/host/scores_server.h`. For a server of your own, enter its address under "Ranking server" in Settings.
 
 ## Settings
 
 Settings is a button of the main menu. It works with the keyboard, a controller, the mouse or touch, and everything is kept in `data/settings.ini`.
 
-- **Graphics**: "Find the best settings" plays a song by itself for about a minute and picks the finest picture this
+- **Graphics**: "Auto-detect settings" plays a song by itself for about a minute and picks the finest picture this
   device draws without missing a frame, at the display's rate: 60, 120, 144 Hz or whatever it has, and sets that as the
-  frame rate. If a fast display is too much even for the plainest picture, it settles for a steady 60. Below it: resolution, supersampling, edge smoothing, texture filter, frame rate, smooth motion,
-  vertical sync, high-definition or original text and buttons, picture shape, full screen, frame counter.
+  frame rate. If a fast display is too much even for the plainest picture, it settles for a steady 60. Below it: resolution, supersampling, anti-aliasing, texture filtering, frame rate, frame interpolation,
+  vertical sync, high-definition or original text and buttons, aspect ratio, full screen, FPS.
 - **Controls**: the buttons of the keyboard and of controllers.
 - **General**: language, how song lyrics are written, subtitles, which buttons are shown, Discord status, unlocking everything, quit.
 - **Mods**: each mod on or off, saving the game's textures.
@@ -264,7 +357,7 @@ or furniture placed in the room stays when it is turned off. (`src/host/unlock.c
 | 90, 120, 144, 165, 240 | Locked to that; offered if the display has it |
 | The display's | As many as the display shows |
 
-The game itself makes 60 frames a second at most. Above that, "Smooth motion" draws the frames in between,
+The game itself makes 60 frames a second at most. Above that, "Frame interpolation" draws the frames in between,
 from where things were and where they are now.
 
 The rhythm game plays the same at all of them. Hits are judged on a clock of their own, 60 times a second,
@@ -319,7 +412,7 @@ so the project needs one, once, for all its players.
 2. Put its Application ID into `src/host/discord_id.h` and build. The ID is public and can be committed.
    No bot, token or secret is needed.
 
-Until then the build has no ID and shows nothing on Discord. `discord_client_id=<ID>` in
+This is done for this repository; without an ID a build shows nothing on Discord. `discord_client_id=<ID>` in
 `data/settings.ini` uses another application instead of the one built in.
 
 ## Mods
@@ -344,7 +437,7 @@ files of the game itself into a mod you share.
 There are two ways to name one; the picture can be larger than the original, of the same shape:
 
 - By file: `textures/UI/PSP/BANNER002.png` stands in for the game's `UI/PSP/BANNER002` whatever its ending.
-- By content: turn on "Save the game's textures" under Mods and play. Each texture shown is written to
+- By content: turn on "Dump textures" under Mods and play. Each texture shown is written to
   `data/textures`. Edit one and put it into `textures` under the name it has.
 
 ### Models
@@ -464,7 +557,9 @@ against the registers and memory of `console/rt`, which also has the threads and
 
 The 3DS's lower screen is `console/3ds/lower.c`. It finds out what the game is doing from its memory (`lower_look.c`) and
 presses the game's buttons for a touch, so the game itself is unchanged. Its words are in `lower_text.h`; its letters
-and shapes are drawn beforehand by `console/tools/lower_art.c`, and none come from the game.
+and shapes are drawn beforehand by `console/tools/lower_art.c`, and none come from the game. The logo
+there, and on the title screen of the other versions, is drawn from the shapes in `tools/logo.py`, which writes
+`src/art/logo.svg` and `src/art/logo.h`.
 
 For English, `tools/fix_generated.py` puts a hook in the game's five text routines, and `text.c` draws
 the translation there with the game's own font, squeezed or wrapped to fit.
@@ -503,4 +598,4 @@ functions and firmware calls that are not implemented; all three should be 0.
 ## No game files here
 
 Neither the game nor the C generated from it may be committed or shared. Both stay in `build/` and
-`data/`, which git ignores.
+`data/`, which git ignores. The pictures in `docs/images` are screenshots.

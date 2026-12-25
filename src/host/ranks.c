@@ -65,9 +65,9 @@ static void ask_options(void) {
     char name[VERSUS_NAME], text[512];
     const int on = settings_get(SET_SCORES), left = scores_waiting();
     versus_own_name(name, sizeof name);
-    snprintf(text, sizeof text, say("Your best scores are %s.\nYour name: %s\nWaiting to be sent: %d", "ベストスコアの送信：%s\nあなたの名前：%s\n未送信のスコア：%d"),
-             on ? say("sent to the ranking", "オン") : say("not sent", "オフ"), name, left);
-    ask(say("Your scores", "あなたのスコア"), text, on ? say("Stop sending", "送信しない") : say("Send my scores", "送信する"), say("Change name", "名前を変更"), say("Delete my scores", "スコアを削除"), 0);
+    snprintf(text, sizeof text, say("Upload: %s\nName: %s\nPending: %d", "送信：%s\n名前：%s\n未送信：%d"),
+             on ? say("On", "オン") : say("Off", "オフ"), name, left);
+    ask(say("Your scores", "あなたのスコア"), text, on ? say("Stop uploading", "送信しない") : say("Upload scores", "送信する"), say("Change name", "名前を変更"), say("Delete my scores", "スコアを削除"), 0);
 }
 
 void ranks_frame(void) {
@@ -81,7 +81,7 @@ void ranks_frame(void) {
     if (a == DIALOG_WAITING && dialog_is_open()) return;
     if (step == OPTIONS && a == 1) { name_ask(); step = NAMING; return; }
     if (step == OPTIONS && a == 2) {
-        ask(say("Delete my scores", "スコアを削除"), say("Delete your name and all your scores from the server?\nThis cannot be undone. Your saved game stays as it is.", "サーバーからあなたの名前とすべてのスコアを削除しますか？\nこの操作は取り消せません。セーブデータは変わりません。"),
+        ask(say("Delete my scores", "スコアを削除"), say("Delete your name and all your scores from the server?\nThis cannot be undone.", "サーバーからあなたの名前とすべてのスコアを削除しますか？\nこの操作は取り消せません。"),
             say("Delete", "削除する"), say("Cancel", "キャンセル"), "", 1);
         step = FORGETTING;
         return;
@@ -170,10 +170,10 @@ static void draw_ranking(CGContextRef c) {
     put(c, say("Combo", "コンボ"), x + 386, HEAD_Y, 13, ART_BOLD, LOOK_PALE, AT_RIGHT, 0);
     look_line(c, x, HEAD_Y + 6, SIDE_W - 28);
     const char *what = NULL;
-    if (!*url) what = say("This program knows no ranking server yet.\nEnter one under Settings, General.", "ランキングサーバーが設定されていません。\nシステム設定の「一般」で入力してください。");
-    else if (t.state == TOP_FAILED) what = say("The ranking server cannot be reached.\nCheck the connection, then confirm to try again.", "ランキングサーバーに接続できません。\n接続を確認してから決定ボタンでもう一度試してください。");
+    if (!*url) what = say("No ranking server set.\nSettings > General > Ranking server", "ランキングサーバーが設定されていません。\nシステム設定 ＞ 一般 ＞ ランキングサーバー");
+    else if (t.state == TOP_FAILED) what = say("Could not connect to the ranking server.\nPress OK to retry.", "ランキングサーバーに接続できません。\n決定ボタンで再接続します。");
     else if (t.state != TOP_THERE || g_moved > 0) what = say("Loading…", "読み込み中…");
-    else if (!t.rows) what = say("Nobody has a score here yet.\nBe the first!", "まだスコアがありません。\n最初のプレイヤーになりましょう！");
+    else if (!t.rows) what = say("No scores yet.", "まだスコアがありません。");
     if (what) {
         const char *line, *rest = what;
         for (int i = 0; (line = str_cut(&rest, "\n")); i++) put(c, line, middle, ROW_Y + 110 + i * 28, 18, ART_MEDIUM, WHITE, AT_MIDDLE, SIDE_W - 40);
@@ -194,9 +194,9 @@ static void draw_ranking(CGContextRef c) {
     }
     look_line(c, x, MINE_Y, SIDE_W - 28);
     const char *mine = "";
-    if (*url && !what && t.rank) mine = str(say("Your rank: %d of %d, with %s", "あなたの順位：%d位／%d人中　%s"), t.rank, t.players, number(t.score));
-    else if (*url && !settings_get(SET_SCORES)) mine = say("Your scores are not sent. Press the button for Options to change that.", "スコアの送信はオフです。「設定」ボタンで変更できます。");
-    else if (*url && t.state == TOP_THERE && !what) mine = say("Clear this song by yourself to be in its ranking.", "ひとりでこの曲をクリアするとランキングに登録されます。");
+    if (*url && !what && t.rank) mine = str(say("Your rank: %d of %d  (%s)", "あなたの順位：%d位／%d人中　%s"), t.rank, t.players, number(t.score));
+    else if (*url && !settings_get(SET_SCORES)) mine = say("Score upload is off.", "スコアの送信はオフです。");
+    else if (*url && t.state == TOP_THERE && !what) mine = say("You have no score for this song.", "この曲のスコアはありません。");
     put(c, mine, middle, MINE_Y + 25, 16, ART_BOLD, !what && t.rank ? LOOK_YELLOW : WHITE, AT_MIDDLE, SIDE_W - 40);
 }
 

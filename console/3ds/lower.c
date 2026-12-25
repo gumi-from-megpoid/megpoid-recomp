@@ -264,9 +264,11 @@ static void header(const char *title, const char *right, uint32_t key) {
     draw_round(0, 0, LOWER_W, 26, 0, 0xFFB428u, 0xF08A00u, 256);
     draw_box(0, 26, LOWER_W, 2, RUST, 256);
     draw_slant(200, 0, 120, 26, 14, DEEP, 256);
-    draw_shape(SHAPE_NOTE, 7, 1, RUST, 200);
-    draw_shape(SHAPE_NOTE, 6, 0, WHITE, 256);
-    draw_rimmed(MIDDLE, title, 36, 4, 160, AT_LEFT, WHITE, RUST);
+    if (*title) {
+        draw_shape(SHAPE_NOTE, 7, 1, RUST, 200);
+        draw_shape(SHAPE_NOTE, 6, 0, WHITE, 256);
+        draw_rimmed(MIDDLE, title, 36, 4, 160, AT_LEFT, WHITE, RUST);
+    }
     draw_text(SMALL, right, 312, 6, 92, AT_RIGHT, WHITE);
 }
 
@@ -320,7 +322,7 @@ static void draw_home(const lower_view *v) {
     const lower_state *s = &v->s;
     char right[48];
     const int menu = hearts(s);
-    header(say(HEARTS[menu].name), s->page == 200 ? "" : say(T_TOUCH), 1);
+    header(say(HEARTS[menu].name), "", 1);
     if (s->page == 200 && part(14, KEY_OF(v->down == LANGUAGE), 222, 0, 98, 26)) { draw_box(222, 0, 98, 26, DEEP, 256); language_button(v->down == LANGUAGE); }
     spot p[24];
     const int n = spots(s, p);
@@ -366,8 +368,7 @@ static void card(const lower_state *s, int w) {
     draw_round(10, 36, w - 8, 92, 7, 0xF08C14u, 0xD86404u, 256);
     if (s->song <= 0) {
         draw_shape(SHAPE_LOCK_BIG, 6 + w / 2 - 24, 40, WHITE, 150);
-        draw_text(MIDDLE, say(T_LOCKED), 6 + w / 2, 90, w - 20, AT_MIDDLE, WHITE);
-        draw_text(SMALL, say(T_SHOP), 6 + w / 2, 109, w - 20, AT_MIDDLE, 0xFFE9B0u);
+        draw_text(MIDDLE, say(T_LOCKED), 6 + w / 2, 96, w - 20, AT_MIDDLE, WHITE);
         return;
     }
     draw_name(title_of(s), 18, 38, w - 24, AT_LEFT, RUST);
@@ -459,8 +460,6 @@ static void draw_ready(const lower_view *v) {
 
 static void draw_loading(const lower_view *v) {
     const lower_state *s = &v->s;
-    static unsigned tip;
-    if (g_all) tip++;
     if (!part(0, KEY_OF(s->song, s->level), 0, 0, LOWER_W, LOWER_H)) return;
     tiles();
     draw_shape(SHAPE_HEART_BIG, 118, 13, RUST, 90);
@@ -476,7 +475,7 @@ static void draw_loading(const lower_view *v) {
         level_badge(s, 100, 176);
     }
     draw_box(0, 210, LOWER_W, 30, DARK, 215);
-    draw_text(SMALL, say(TIP[tip % (sizeof TIP / sizeof *TIP)]), 160, 217, 310, AT_MIDDLE, WHITE);
+    draw_text(SMALL, say(T_LOADING), 160, 217, 310, AT_MIDDLE, WHITE);
 }
 
 /* Which button each point of a half belongs to, and how bright it is there: made once for a level. */
@@ -604,7 +603,7 @@ static void draw_result(const lower_view *v) {
 /* Any other page: its name, and all the buttons. */
 static void draw_page(const lower_view *v) {
     const lower_state *s = &v->s;
-    const char *name = s->page ? "Megpoid the Music♯" : say(T_PAUSE);
+    const char *name = s->page ? "" : say(T_PAUSE);
     for (size_t i = 0; i < sizeof PAGE_NAME / sizeof *PAGE_NAME; i++) if (s->page >= PAGE_NAME[i].from && s->page <= PAGE_NAME[i].to) { name = say(PAGE_NAME[i].name); break; }
     const uint32_t lit = s->page >= 800 && s->page < 900 ? 0xC81E96u : LIME;
     header(name, "", 1);
@@ -614,6 +613,11 @@ static void draw_page(const lower_view *v) {
         draw_dot(160, 64, 152, DEEP, 215);
         draw_dot(62, 118, 44, RUST, 120);
         draw_dot(214, 118, 44, RUST, 120);
+    }
+    if (!*name && part(18, 1, 78, 2, 164, 62)) {        /* the logo, between L and R */
+        draw_round(78, 2, 164, 62, 10, RUST, RUST, 256);
+        draw_round(80, 4, 160, 58, 8, WHITE, CREAM, 256);
+        draw_logo(1, 85, 6);
     }
     for (int i = 0; i < 2 && s->page == 400; i++) {
         const spot p = spot_of(s, i ? MENU : BACK);
@@ -641,14 +645,11 @@ static void draw_idle(const lower_view *v) {
     if (!part(0, KEY_OF(v->down), 0, 0, LOWER_W, LOWER_H)) return;
     tiles();
     language_button(v->down == LANGUAGE);
-    draw_shape(SHAPE_HEART_BIG, 118, 34, RUST, 90);
-    draw_shape(SHAPE_HEART_BIG, 115, 30, v->down == PLAY ? ROSE : PINK, 256);
-    draw_shape_middle(SHAPE_NOTE_BIG, 160, 68, WHITE, 256);
-    draw_box(0, 132, LOWER_W, 34, DEEP, 225);
-    draw_box(0, 132, LOWER_W, 1, YELLOW, 256);
-    draw_box(0, 165, LOWER_W, 1, YELLOW, 256);
-    draw_rimmed(LARGE, "Megpoid the Music♯", 160, 136, 310, AT_MIDDLE, WHITE, RUST);
-    draw_rimmed(MIDDLE, say(T_START_HINT), 160, 186, 310, AT_MIDDLE, WHITE, RUST);
+    draw_round(0, 40, LOWER_W, 128, 0, WHITE, v->down == PLAY ? 0xFFD98Cu : CREAM, 256);
+    draw_box(0, 40, LOWER_W, 2, RUST, 256);
+    draw_box(0, 166, LOWER_W, 2, RUST, 256);
+    draw_logo(0, 8, 50);
+    draw_rimmed(MIDDLE, say(T_START_HINT), 160, 186, 310, AT_MIDDLE, WHITE, v->down == PLAY ? ROSE : RUST);
 }
 
 area lower_draw(const lower_view *v) {

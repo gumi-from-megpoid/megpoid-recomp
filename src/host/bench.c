@@ -35,7 +35,7 @@ int bench_running(void) { return atomic_load(&g_at) != NOTHING; }
 
 static void show(const char *what) {
     dialog d = { .first = 0 };
-    snprintf(d.title, sizeof d.title, "%s", say("Finding the best settings", "最適な設定を探しています"));
+    snprintf(d.title, sizeof d.title, "%s", say("Auto-detect settings", "最適な設定を探しています"));
     snprintf(d.text, sizeof d.text, "%s", what);
     snprintf(d.choice[0], sizeof d.choice[0], "%s", say("Stop", "中止"));
     dialog_open(&d);
@@ -93,14 +93,14 @@ static void describe(const bench_step *s, double hz, int steady) {
     else snprintf(size, sizeof size, "%s", s->supersample ? say("window size, supersampled 2x", "ウィンドウサイズ、スーパーサンプリング2倍") : say("window size", "ウィンドウサイズ"));
     if (s->msaa) snprintf(edges, sizeof edges, "MSAA %dx", 1 << s->msaa); else snprintf(edges, sizeof edges, "%s", say("off", "オフ"));
     if (!steady) {
-        snprintf(g_result.title, sizeof g_result.title, "%s", say("The plainest settings", "最も軽い設定にしました"));
-        snprintf(g_result.text, sizeof g_result.text, say("Even with these, this device missed some frames at %.0f fps. Closing other programs may help; then try again.\nResolution: %s\nEdge smoothing: %s",
-                                                          "この設定でも、%.0f fpsでフレーム落ちがありました。他のアプリを終了してから、もう一度お試しください。\n解像度：%s\nアンチエイリアス：%s"), hz, size, edges);
+        snprintf(g_result.title, sizeof g_result.title, "%s", say("Lowest settings applied", "最も軽い設定にしました"));
+        snprintf(g_result.text, sizeof g_result.text, say("Could not hold %.0f fps.\nResolution: %s\nAnti-aliasing: %s",
+                                                          "%.0f fpsを維持できませんでした。\n解像度：%s\nアンチエイリアス：%s"), hz, size, edges);
         return;
     }
-    snprintf(g_result.title, sizeof g_result.title, "%s", say("These are your best settings", "最適な設定が決まりました"));
-    snprintf(g_result.text, sizeof g_result.text, say("Frame rate: a steady %.0f fps\nResolution: %s\nEdge smoothing: %s\n\nThey are in use now, and can be changed at any time.",
-                                                      "フレームレート：安定 %.0f fps\n解像度：%s\nアンチエイリアス：%s\n\nこの設定を適用しました。いつでも変更できます。"), hz, size, edges);
+    snprintf(g_result.title, sizeof g_result.title, "%s", say("Settings applied", "設定を適用しました"));
+    snprintf(g_result.text, sizeof g_result.text, say("Frame rate: %.0f fps\nResolution: %s\nAnti-aliasing: %s",
+                                                      "フレームレート：%.0f fps\n解像度：%s\nアンチエイリアス：%s"), hz, size, edges);
 }
 
 static int best_at_60(const double *cost, int n) { int best = 0; for (int i = 0; i < n; i++) if (cost[i] <= 0.5 / 60) best = i; return best; }
@@ -118,7 +118,7 @@ static void *measure(void *none) {
     render_measure(&warm, g_screen.w, g_screen.h, EACH, &typical, &worst);
     for (int i = 0, slow = 0; i < n && slow < 2; i++) {
         char text[200];
-        snprintf(text, sizeof text, say("Timing step %d of %d. The picture may stutter meanwhile.", "%d / %d を計測中。画面がカクつくことがあります。"), i + 1, n);
+        snprintf(text, sizeof text, say("Testing %d of %d", "%d / %d を計測中"), i + 1, n);
         show(text);
         const render_look l = { step[i].resolution, step[i].supersample, step[i].msaa, step[i].filter };
         unsigned lost;
@@ -137,7 +137,7 @@ static void *measure(void *none) {
     int display_rate = 1, steady = 1;
     if (best < 0 && hz > 66) { hz = 60; display_rate = 0; best = best_at_60(cost, timed); }
     if (best < 0) best = 0;
-    show(say("Making sure that not one frame is missed.", "1フレームも落ちないことを確認しています。"));
+    show(say("Verifying", "確認中"));
     for (int again = 0; !(sure = holds(&step[best], hz, display_rate)); ) {
         if (stopped()) goto out;
         if (!again++) continue;             /* once may be something else on this device */
@@ -160,7 +160,7 @@ out:
 int bench_start(void) {
     if (bench_running()) return 0;
     if (!render_ready()) {
-        dialog_tell(say("Find the best settings", "最適な設定を探す"), say("The graphics chip is not in use here, so there is nothing to measure.", "GPUが使われていないため、計測できません。"));
+        dialog_tell(say("Auto-detect settings", "最適な設定を探す"), say("Not available with the software renderer.", "GPUが使われていないため、計測できません。"));
         return 0;
     }
     g_screen.hz = window_refresh();
@@ -168,7 +168,7 @@ int bench_start(void) {
     for (int i = 0; i < CHANGES; i++) g_before[i] = settings_get(CHANGED[i]);
     atomic_store(&g_stop, 0);
     atomic_store(&g_at, START);
-    show(say("A song is about to play by itself. This takes about a minute.", "曲が自動で再生されます。約1分かかります。"));
+    show(say("This takes about a minute.", "約1分かかります。"));
     pthread_t t;                            /* which asks for the answer at once */
     if (pthread_create(&t, NULL, measure, NULL)) { dialog_close(); atomic_store(&g_at, NOTHING); return 0; }
     pthread_detach(t);

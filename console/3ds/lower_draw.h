@@ -12,6 +12,8 @@ typedef struct { const art_glyph *glyph; int count, size; } art_font;
 typedef struct { const char *name; uint8_t w, h; uint32_t at; } art_shape;
 extern const art_font ART_FONT[4];
 extern const art_shape ART_SHAPE[];
+typedef struct { uint16_t w, h; uint32_t at; } art_picture;
+extern const art_picture ART_LOGO[2];                   /* the game's logo, large and small */
 extern const uint8_t ART_PIXELS[];
 enum { SMALL, MIDDLE, LARGE, DIGITS };
 enum { S_CIRCLE, S_CROSS, S_SQUARE, S_TRIANGLE, S_RIGHT, S_DOWN, S_LEFT, S_UP, S_SIGNS };
@@ -31,6 +33,7 @@ void draw_dot(int x, int y, int d, uint32_t c, int a);  /* a round one, d wide *
 void draw_slant(int x, int y, int w, int h, int lean, uint32_t c, int a);      /* its left side leans, as the game's plates do */
 void draw_shape(int shape, int x, int y, uint32_t c, int a);
 void draw_shape_middle(int shape, int x, int y, uint32_t c, int a);
+void draw_logo(int small, int x, int y);
 int  text_width(int font, const char *s);
 enum { AT_LEFT, AT_MIDDLE, AT_RIGHT };
 /* y is the top of the line. If it is wider than `most`, it ends in dots. */

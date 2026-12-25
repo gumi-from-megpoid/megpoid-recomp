@@ -42,18 +42,18 @@ int save_on_save(void) {
     char when[80];
     if (!saved_at(when, sizeof when)) return ask(en ? "Save" : "セーブ", en ? "Save" : "セーブする", en ? "Save your game?" : "ゲームをセーブしますか？", "");
     return ask(en ? "Save" : "セーブ", en ? "Save" : "セーブする",
-               en ? "Save your game?\nThis replaces the save of %s." : "ゲームをセーブしますか？\n%sのデータに上書きします。", when);
+               en ? "Save your game?\nThis overwrites the save from %s." : "ゲームをセーブしますか？\n%sのデータに上書きします。", when);
 }
 
 int save_on_load(void) {
     const int en = text_english();
     char when[80];
     if (!saved_at(when, sizeof when)) {
-        dialog_tell(en ? "Load" : "ロード", en ? "There is no saved game yet." : "セーブデータがありません。");
+        dialog_tell(en ? "Load" : "ロード", en ? "No save data." : "セーブデータがありません。");
         return 1;
     }
     return ask(en ? "Load" : "ロード", en ? "Load" : "ロードする",
-               en ? "Load the save of %s?\nWhatever you have not saved since then is lost." : "%sのデータをロードしますか？\nセーブしていない内容は失われます。", when);
+               en ? "Load the save from %s?\nUnsaved progress will be lost." : "%sのデータをロードしますか？\nセーブしていない内容は失われます。", when);
 }
 
 static void on_event(int event) {
@@ -61,18 +61,18 @@ static void on_event(int event) {
     g_asked = 0;
     switch (event) {
     case PSP_SAVEDATA_SAVED:
-        if (asked) dialog_tell(en ? "Save" : "セーブ", en ? "Your game has been saved." : "セーブしました。");
+        if (asked) dialog_tell(en ? "Save" : "セーブ", en ? "Game saved." : "セーブしました。");
         else menu_notice("Saved", "セーブしました");
         break;
     case PSP_SAVEDATA_LOADED:
-        if (asked) dialog_tell(en ? "Load" : "ロード", en ? "Your saved game has been loaded." : "ロードしました。");
+        if (asked) dialog_tell(en ? "Load" : "ロード", en ? "Game loaded." : "ロードしました。");
         break;
     case PSP_SAVEDATA_NO_DATA: break;           /* the first start */
     case PSP_SAVEDATA_UNREADABLE:
-        dialog_tell(en ? "Load" : "ロード", en ? "The saved game could not be read." : "セーブデータを読み込めませんでした。");
+        dialog_tell(en ? "Load" : "ロード", en ? "Could not read the save data." : "セーブデータを読み込めませんでした。");
         break;
     case PSP_SAVEDATA_FAILED:
-        dialog_tell(en ? "Save" : "セーブ", en ? "The game could not be saved. Is the disk full?" : "セーブできませんでした。ディスクの空き容量を確認してください。");
+        dialog_tell(en ? "Save" : "セーブ", en ? "Could not save. Check the free disk space." : "セーブできませんでした。ディスクの空き容量を確認してください。");
         break;
     }
 }

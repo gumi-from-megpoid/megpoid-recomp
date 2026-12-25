@@ -209,7 +209,7 @@ static int find_game(void) {
     return 1;
 #endif
     char text[4600];
-    snprintf(text, sizeof text, "The game's files are missing. Put the folder \"game\", with prepared.elf and disc in it, into\n\n%s\n\nand start this again.", in[1]);
+    snprintf(text, sizeof text, "Game files not found. Copy the folder \"game\" (prepared.elf and disc) to:\n\n%s", in[1]);
     fprintf(stderr, "%s\n", text);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, TITLE, text, NULL);
     return -1;

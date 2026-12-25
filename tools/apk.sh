@@ -21,9 +21,11 @@ mkdir -p "$W/res" "$W/gen" "$W/classes" "$W/root/lib/arm64-v8a" "$W/root/assets"
 cp -R "$P/res/." "$W/res/"
 cp -R "$ROOT/build/icons/android/." "$W/res/"
 "$T/aapt2" compile --dir "$W/res" -o "$W/res.zip"
+V=$(cat "$ROOT/VERSION")
+IFS=. read -r MAJOR MINOR PATCH <<<"$V"
 DBG=
 [ "${DEBUG:-0}" = 0 ] || DBG=--debug-mode
-"$T/aapt2" link $DBG -o "$W/base.apk" -I "$JAR" --manifest "$P/AndroidManifest.xml" --java "$W/gen" --min-sdk-version 26 --target-sdk-version 36 "$W/res.zip"
+"$T/aapt2" link $DBG -o "$W/base.apk" -I "$JAR" --manifest "$P/AndroidManifest.xml" --java "$W/gen" --version-name "$V" --version-code $((MAJOR * 10000 + MINOR * 100 + PATCH)) --min-sdk-version 26 --target-sdk-version 36 "$W/res.zip"
 find "$ROOT/build/toolchains/sdl3-src/android-project/app/src/main/java" "$P/java" "$W/gen" -name '*.java' > "$W/sources"
 javac -nowarn -source 11 -target 11 -classpath "$JAR" -d "$W/classes" @"$W/sources" 2>"$W/javac.log" || { cat "$W/javac.log"; exit 1; }
 find "$W/classes" -name '*.class' > "$W/list"

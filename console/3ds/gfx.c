@@ -312,7 +312,6 @@ static void state(int clear) {
         C3D_DepthTest(true, GPU_ALWAYS, m);
         C3D_AlphaTest(false, GPU_ALWAYS, 0);
         C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-        C3D_CullFace(GPU_CULL_NONE);
         return;
     }
     const uint32_t zt = r[GE_ZTE] & 1, at = r[GE_ATE] & 1 ? r[GE_ATST] : 1;
@@ -739,6 +738,7 @@ static void begin(void) {
     g_cut.on = 0;
     g_deep = 0;
     C3D_BindProgram(&g_program);
+    C3D_CullFace(GPU_CULL_NONE);            /* citro3d leaves out what faces away, unless told: the title's flat pictures do */
     ge.dirty = D_ALL;
     g_layout = ~0u;
     g_bound = NULL;

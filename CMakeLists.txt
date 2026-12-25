@@ -7,6 +7,15 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "")   # CAMetalDisplayLink
 endif()
 
+# X.Y.Z, set with tools/version.sh; the release's git tag is vX.Y.Z.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
+file(STRINGS "${CMAKE_SOURCE_DIR}/VERSION" MEGPOID_VERSION LIMIT_COUNT 1)
+if(NOT MEGPOID_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "VERSION has to be X.Y.Z")
+endif()
+string(REPLACE "." "," MEGPOID_VERSION_COMMAS "${MEGPOID_VERSION}")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/tables/version.h" CONTENT "#define MEGPOID_VERSION \"${MEGPOID_VERSION}\"\n#define MEGPOID_VERSION_NUMBERS ${MEGPOID_VERSION_COMMAS},0\n" @ONLY)
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -172,7 +181,8 @@ if(MEGPOID_GEN OR MEGPOID_PLAYER)
         if(IOS)
             set(PLIST ios)
         endif()
-        set_target_properties(megpoid PROPERTIES OBJC_STANDARD 11 MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/platform/${PLIST}/Info.plist")
+        set_target_properties(megpoid PROPERTIES OBJC_STANDARD 11 MACOSX_BUNDLE_SHORT_VERSION_STRING "${MEGPOID_VERSION}" MACOSX_BUNDLE_BUNDLE_VERSION "${MEGPOID_VERSION}"
+            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/platform/${PLIST}/Info.plist")
         target_compile_options(megpoid PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
         target_link_libraries(megpoid PRIVATE "-framework Foundation" "-framework Metal" "-framework QuartzCore"
             "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO")
@@ -192,7 +202,7 @@ if(MEGPOID_GEN OR MEGPOID_PLAYER)
     endif()
     if(WIN32)
         target_sources(megpoid PRIVATE platform/windows/megpoid.rc)
-        set_source_files_properties(platform/windows/megpoid.rc PROPERTIES OBJECT_DEPENDS "${MEGPOID_ICONS}/megpoid.ico;${CMAKE_SOURCE_DIR}/platform/windows/megpoid.manifest")
+        set_source_files_properties(platform/windows/megpoid.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/tables/version.h;${MEGPOID_ICONS}/megpoid.ico;${CMAKE_SOURCE_DIR}/platform/windows/megpoid.manifest")
         target_include_directories(megpoid PRIVATE "${MEGPOID_ICONS}")
         target_link_libraries(megpoid PRIVATE d3d11 dxgi dxguid ws2_32 iphlpapi bcrypt winhttp)
         target_link_options(megpoid PRIVATE -static)        # no DLLs but the system's

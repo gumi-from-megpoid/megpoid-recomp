@@ -1,5 +1,6 @@
 /* See page.h. */
 #include "page.h"
+#include "version.h"
 #include "job.h"
 #include "../host/look.h"
 #include "../host/render.h"
@@ -201,7 +202,7 @@ static const char *part_of(const char *two) {
 }
 
 static void draw_page(CGContextRef c, const look_page *p) {
-    static const both STEP[JOBS] = { { "Taking the game from the disc image…", "ディスクイメージからゲームを取り出しています…" }, { "Recompiling the game for this computer…", "このコンピューター向けにゲームを再コンパイルしています…" },
+    static const both STEP[JOBS] = { { "Reading the disc image…", "ディスクイメージを読み込んでいます…" }, { "Recompiling the game…", "ゲームを再コンパイルしています…" },
                                      { "Building the 3DS version…", "3DS版を作成しています…" }, { "Building the PS2 version…", "PS2版を作成しています…" } };
     static const look_hint HINT[] = { { IN_UP, IN_DOWN, { "Choose", "選択" } }, { IN_CIRCLE, IN_COUNT, { "OK", "決定" } }, { IN_COUNT, IN_COUNT, { "", "" } } };
     look_lamps(c, p->w, p->h, LOOK_LIME);
@@ -211,32 +212,29 @@ static void draw_page(CGContextRef c, const look_page *p) {
     look_panel(c, X, Y, W, H);
     CGFloat y = Y + 42;
     if (g_at == HOME && !job_have_game()) {
-        put(c, look_say((both){ "Set up the game", "ゲームの準備" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
+        put(c, look_say((both){ "Setup", "ゲームの準備" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
         look_line(c, TEXT_X, y + 11, TEXT_W);
-        put_lines(c, look_say((both){ "This program comes without the game. It needs an image (ISO) of your own disc of Megpoid the Music# for the PSP, ULJM-06226, and makes the game of it here. It takes about 330 MB, and nothing is sent anywhere.",
-                                      "このプログラムにゲームは含まれていません。お持ちのPSP用ソフト「メグッポイド・ザ・ミュージック♯」（ULJM-06226）のディスクイメージ（ISO）から、この端末の中でゲームを作成します。約330MBの空き容量が必要です。データが外部に送信されることはありません。" }),
-                  TEXT_X, y + 46, 18, WHITE, TEXT_W, 7);
+        put_lines(c, look_say((both){ "Disc image (.iso) of Megpoid the Music# for PSP, ULJM-06226", "PSP用ソフト「メグッポイド・ザ・ミュージック♯」（ULJM-06226）のディスクイメージ（.iso）" }), TEXT_X, y + 46, 18, WHITE, TEXT_W, 3);
+        put(c, look_say((both){ "Free space needed: 330 MB", "必要な空き容量：330MB" }), TEXT_X, y + 126, 16, ART_MEDIUM, LOOK_PALE, AT_LEFT, TEXT_W);
+        put(c, "v" MEGPOID_VERSION, TEXT_X + TEXT_W, y, 15, ART_BOLD, LOOK_PALE, AT_RIGHT, 200);
     } else if (g_at == HOME) {
-        put(c, look_say((both){ "The game is ready", "ゲームの準備ができています" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
+        put(c, look_say((both){ "Ready to play", "準備完了" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
         look_line(c, TEXT_X, y + 11, TEXT_W);
-        if (job_can(JOB_3DS) || job_can(JOB_PS2))
-            put_lines(c, look_say((both){ "Versions for the consoles are made of your disc as well, in a folder you choose. They are for you alone: do not pass them on.",
-                                          "ゲーム機用のバージョンも、選んだフォルダに作成できます。個人で使用し、他の人に渡さないでください。" }), TEXT_X, y + 40, 16, WHITE, TEXT_W, 3);
+        put(c, "v" MEGPOID_VERSION, TEXT_X + TEXT_W, y, 15, ART_BOLD, LOOK_PALE, AT_RIGHT, 200);
     } else if (g_at == WORKING) {
         job_kind kind;
         double part;
         job_now(&kind, &part);
         put(c, look_say(STEP[kind]), TEXT_X, y, 23, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
         look_line(c, TEXT_X, y + 11, TEXT_W);
-        if (kind == JOB_CODE) put_lines(c, look_say((both){ "This happens once, and takes a few minutes. You can also play right away: the game then runs in a way that uses a little more of the processor, and this can be done later.",
-                                                            "初回のみ、数分かかります。待たずに始めることもできます。その場合は処理の負荷が少し高い方法で動作し、再コンパイルは後からでも行えます。" }), TEXT_X, y + 46, 18, WHITE, TEXT_W, 5);
+        if (kind == JOB_CODE) put_lines(c, look_say((both){ "This takes a few minutes and is only done once.", "初回のみ、数分かかります。" }), TEXT_X, y + 46, 18, WHITE, TEXT_W, 5);
         box(c, TEXT_X, BAR_Y, TEXT_W, 26, 13, LOOK_SHADE);
         box(c, TEXT_X + 3, BAR_Y + 3, fmax(20, (TEXT_W - 6) * part), 20, 10, LOOK_LIME);
         put(c, str("%d%%", (int)(part * 100)), 480, BAR_Y + 19, 16, ART_BOLD, WHITE, AT_MIDDLE, 80);
     } else {
-        put(c, look_say(g_tell ? (both){ "That did not work", "完了できませんでした" } : (both){ "Done", "完了しました" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
+        put(c, look_say(g_tell ? (both){ "Error", "エラー" } : (both){ "Done", "完了しました" }), TEXT_X, y, 25, ART_BOLD, WHITE, AT_LEFT, TEXT_W);
         look_line(c, TEXT_X, y + 11, TEXT_W);
-        put_lines(c, g_tell ? part_of(g_tell) : str(look_say((both){ "It is in this folder, with a text that says how to start it:  %s", "次のフォルダにあります。起動方法は同じフォルダの説明をご覧ください：  %s" }), job_result()),
+        put_lines(c, g_tell ? part_of(g_tell) : str(look_say((both){ "Saved to:  %s  (see README.txt)", "保存先：  %s  （README.txt参照）" }), job_result()),
                   TEXT_X, y + 46, 18, WHITE, TEXT_W, 8);
     }
     for (int i = 0; i < g_acts; i++) {

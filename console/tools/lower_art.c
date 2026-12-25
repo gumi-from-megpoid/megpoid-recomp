@@ -1,6 +1,7 @@
 /* Draws the letters and shapes of the 3DS version's lower screen, once, when that is built: tools/3ds.sh runs it.
  *   lower_art <fonts folder> <lower_text.h> <lower_chars.txt> <out.c>
- * All of them are only coverage, a byte a pixel; the colours come later (console/3ds/lower_draw.c). Nothing is the game's. */
+ * All of them are only coverage, a byte a pixel; the colours come later (console/3ds/lower_draw.c). Only the logo
+ * (tools/logo.py) has its own: blue, green, red times alpha, and alpha. Nothing is the game's. */
 #include <math.h>
 #include <plutovg.h>
 #include <stdint.h>
@@ -10,6 +11,7 @@
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <plutovg-stb-truetype.h>
+#include "../../src/art/logo.h"
 
 static uint8_t *g_bytes;
 static size_t g_n, g_room;
@@ -216,6 +218,41 @@ static void sparkle(plutovg_canvas_t *c, float w, float h) {
     plutovg_canvas_fill(c);
 }
 
+/* All of it, w wide. */
+enum { LOGO_LEFT = -7, LOGO_TOP = -4, LOGO_WIDE = 1180, LOGO_HIGH = 420 };
+static void logo(FILE *out, int w) {
+    const int h = (w * LOGO_HIGH + LOGO_WIDE - 1) / LOGO_WIDE;
+    plutovg_surface_t *s = plutovg_surface_create(w, h);
+    plutovg_canvas_t *c = plutovg_canvas_create(s);
+    plutovg_canvas_scale(c, (float)w / LOGO_WIDE, (float)w / LOGO_WIDE);
+    plutovg_canvas_translate(c, -LOGO_LEFT, -LOGO_TOP);
+    plutovg_canvas_set_miter_limit(c, 10);
+    for (size_t i = 0; i < sizeof LOGO / sizeof *LOGO; i++) {
+        const logo_step *l = &LOGO[i];
+        plutovg_path_t *p = plutovg_path_create();
+        if (!plutovg_path_parse(p, l->path, -1)) { fprintf(stderr, "lower_art: the logo's part %zu cannot be read\n", i); exit(1); }
+        plutovg_color_t k[2];
+        for (int j = 0; j < 2; j++) { const uint32_t v = j ? l->to : l->colour; plutovg_color_init_rgb8(&k[j], v & 255, v >> 8 & 255, v >> 16 & 255); }
+        plutovg_canvas_save(c);
+        plutovg_canvas_set_color(c, &k[0]);
+        plutovg_canvas_set_line_width(c, l->v[0]);
+        plutovg_canvas_set_line_join(c, l->kind == LOGO_ROUND ? PLUTOVG_LINE_JOIN_ROUND : PLUTOVG_LINE_JOIN_MITER);
+        if (l->kind == LOGO_SHADE) {
+            const plutovg_gradient_stop_t stop[2] = { { 0, k[0] }, { 1, k[1] } };
+            plutovg_canvas_set_linear_gradient(c, l->v[0], l->v[1], l->v[2], l->v[3], PLUTOVG_SPREAD_METHOD_PAD, stop, 2, NULL);
+        }
+        if (l->kind == LOGO_INSIDE) plutovg_canvas_clip_path(c, p);
+        if (l->kind == LOGO_FILL || l->kind == LOGO_SHADE) plutovg_canvas_fill_path(c, p); else plutovg_canvas_stroke_path(c, p);
+        plutovg_canvas_restore(c);
+        plutovg_path_destroy(p);
+    }
+    size_t at = g_n;
+    for (int y = 0; y < h; y++) keep(plutovg_surface_get_data(s) + y * plutovg_surface_get_stride(s), (size_t)w * 4);
+    fprintf(out, "    { %d, %d, %zu },\n", w, h, at);
+    plutovg_canvas_destroy(c);
+    plutovg_surface_destroy(s);
+}
+
 int main(int argc, char **argv) {
     if (argc != 5) { fprintf(stderr, "lower_art <fonts> <lower_text.h> <lower_chars.txt> <out.c>\n"); return 2; }
     char bold[1024], extra[1024], ascii[96];
@@ -251,6 +288,10 @@ int main(int argc, char **argv) {
     shape(out, "lock", 14, 14, lock); shape(out, "lock", 48, 48, lock);
     shape(out, "heart", 16, 15, heart); shape(out, "heart", 90, 82, heart);
     shape(out, "sparkle", 13, 13, sparkle);
+    fprintf(out, "};\n");
+
+    fprintf(out, "const art_picture ART_LOGO[] = {\n");
+    logo(out, 304); logo(out, 150);
     fprintf(out, "};\n");
 
     fprintf(out, "const uint8_t ART_PIXELS[] = {");

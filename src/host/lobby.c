@@ -181,7 +181,7 @@ static void draw_vote(CGContextRef c, const versus_view *v) {
     for (int p = 0; p < MATCH_PLAYERS; p++) {
         const CGFloat x = SIDE_X + 14, y = LIST_Y + 10 + p * PLAYER_H;
         if (p) look_line(c, x, y - 4, SIDE_W - 28);
-        if (!(v->there >> p & 1)) { put(c, say("Free place", "空き"), SIDE_X + SIDE_W / 2.0, y + 52, 17, ART_MEDIUM, LOOK_PALE, AT_MIDDLE, 0); continue; }
+        if (!(v->there >> p & 1)) { put(c, say("Open", "空き"), SIDE_X + SIDE_W / 2.0, y + 52, 17, ART_MEDIUM, LOOK_PALE, AT_MIDDLE, 0); continue; }
         badge(c, p, x, y + 4, 30);
         put(c, *v->name[p] ? v->name[p] : "…", x + 40, y + 27, 20, ART_BOLD, p == v->me ? LOOK_YELLOW : WHITE, AT_LEFT, SIDE_W - 150);
         crown(c, SIDE_X + SIDE_W - 72, y + 9, 24);
@@ -206,7 +206,7 @@ static void draw_scores(CGContextRef c, const versus_view *v) {
         put(c, v->name[p], x + 36, LIST_Y + 31, 17, ART_BOLD, p == v->me ? LOOK_YELLOW : WHITE, AT_LEFT, COLUMN - 44);
     }
     look_line(c, X + 14, LIST_Y + 44, W - 28);
-    if (!t->songs) put(c, say("No song has been played yet.", "まだ演奏された曲はありません。"), X + W / 2.0, LIST_Y + 190, 19, ART_MEDIUM, WHITE, AT_MIDDLE, 0);
+    if (!t->songs) put(c, say("No songs played yet.", "まだ演奏された曲はありません。"), X + W / 2.0, LIST_Y + 190, 19, ART_MEDIUM, WHITE, AT_MIDDLE, 0);
     for (int i = g_scores_at; i < t->songs && i < g_scores_at + ROWS; i++) {
         const match_song *s = &t->song[i];
         const CGFloat y = LIST_Y + 52 + (i - g_scores_at) * 34;
@@ -223,7 +223,7 @@ static void draw_scores(CGContextRef c, const versus_view *v) {
     scroll_mark(c, X + W - 10, LIST_Y + 52, ROWS * 34, g_scores_at, ROWS, t->songs);
     look_line(c, X + 14, LIST_Y + 362, W - 28);
     const unsigned lead = match_winners(t->total, v->there);
-    put(c, say("Total of all songs", "全曲の合計"), X + 26, LIST_Y + 394, 19, ART_BOLD, WHITE, AT_LEFT, NAME - 40);
+    put(c, say("Total", "全曲の合計"), X + 26, LIST_Y + 394, 19, ART_BOLD, WHITE, AT_LEFT, NAME - 40);
     for (int p = 0; p < MATCH_PLAYERS; p++) {
         if (!(v->there >> p & 1)) continue;
         const CGFloat right = X + NAME + (p + 1) * COLUMN - 10;
@@ -237,7 +237,7 @@ static void draw_coming(CGContextRef c, const versus_view *v) {
     CGContextSaveGState(c);
     CGContextTranslateCTM(c, (960 - W) / 2, 130);
     look_box(c, W, H);
-    put(c, v->tie ? say("A tie: chance has chosen", "同票のため抽選で決定") : say("Most votes", "投票で決定"), W / 2.0, 44, 19, ART_BOLD, LOOK_PALE, AT_MIDDLE, W - 60);
+    put(c, v->tie ? say("Tie: picked at random", "同票のため抽選で決定") : say("Most votes", "投票で決定"), W / 2.0, 44, 19, ART_BOLD, LOOK_PALE, AT_MIDDLE, W - 60);
     look_line(c, 40, 58, W - 80);
     put(c, title_of(v->now.song), W / 2.0, 112, 34, ART_BOLD, WHITE, AT_MIDDLE, W - 60);
     look_name(c, level_name(v->now.level), W / 2.0 - 90, 134, 180, 32, 1);
@@ -269,9 +269,9 @@ static void draw_result(CGContextRef c, const versus_view *v) {
             put(c, *v->name[p] ? v->name[p] : say("(left)", "(退出)"), X + 130, y + 32, 23, ART_BOLD, p == v->me ? LOOK_YELLOW : WHITE, AT_LEFT, 270);
             const match_song *s = NULL;
             for (int i = 0; i < v->table.songs; i++) if (v->table.song[i].song == v->now.song) s = &v->table.song[i];
-            if (v->over && s && s->level[p]) put(c, str(say("Best here: %s", "この曲の最高: %s"), number(s->best[p])), X + 130, y + 56, 15, ART_MEDIUM, LOOK_PALE, AT_LEFT, 270);
+            if (v->over && s && s->level[p]) put(c, str(say("Best: %s", "この曲の最高: %s"), number(s->best[p])), X + 130, y + 56, 15, ART_MEDIUM, LOOK_PALE, AT_LEFT, 270);
             put(c, number(v->score[p]), X + W - 220, y + 45, 30, ART_HEAVY, WHITE, AT_RIGHT, 190);
-            if (!v->over && !(v->ready >> p & 1)) put(c, say("still playing", "演奏中"), X + W - 30, y + 44, 17, ART_MEDIUM, LOOK_PALE, AT_RIGHT, 160);
+            if (!v->over && !(v->ready >> p & 1)) put(c, say("Playing", "演奏中"), X + W - 30, y + 44, 17, ART_MEDIUM, LOOK_PALE, AT_RIGHT, 160);
             else if (v->over) {
                 put(c, say("Total", "合計"), X + W - 30, y + 24, 14, ART_MEDIUM, LOOK_PALE, AT_RIGHT, 0);
                 put(c, number(v->table.total[p]), X + W - 30, y + 49, 21, ART_BOLD, WHITE, AT_RIGHT, 160);
@@ -281,7 +281,7 @@ static void draw_result(CGContextRef c, const versus_view *v) {
     char *names = str("%s", "");
     if (v->over) {
         for (int p = 0; p < MATCH_PLAYERS; p++) if (won >> p & 1) names = str("%s%s%s", names, *names ? say(" and ", "と") : "", v->name[p]);
-        line = !won ? say("Nobody has scored", "得点者なし") : __builtin_popcount(won) > 1 ? str(say("%s share the win!", "%sの同点優勝！"), names) : str(say("%s wins!", "%sの勝ち！"), names);
+        line = !won ? say("No winner", "得点者なし") : __builtin_popcount(won) > 1 ? str(say("%s share the win!", "%sの同点優勝！"), names) : str(say("%s wins!", "%sの勝ち！"), names);
     }
     put(c, line, X + W / 2.0, LIST_Y + PANEL_H - 16, 24, ART_HEAVY, v->over ? LOOK_YELLOW : WHITE, AT_MIDDLE, W - 60);
 }

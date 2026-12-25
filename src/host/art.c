@@ -8,6 +8,7 @@
 #include "mods.h"
 #include "settings.h"
 #include "text.h"
+#include "../art/logo.h"
 #include "../port/port.h"
 
 #include <psprecomp/mem.h>
@@ -1036,6 +1037,46 @@ static void draw_shape(CGContextRef c, const char *name, CGFloat x0, CGFloat y0,
  * goes (left, top, right, bottom), and for the last two what it says. The rest of the picture is enlarged, but
  * for "blank" as the first part: then there is no rest. "sheet" alone is a song's picture: see is_sheet.
  * "striped" alone is one of the plates of the lists: see enlarge_striped. */
+/* The game's logo, over its picture: see tools/logo.py. */
+static CGMutablePathRef logo_path(const char *s) {
+    CGMutablePathRef p = CGPathCreateMutable();
+    while (*s) {
+        const char kind = *s++;
+        double v[6];
+        char *end;
+        for (int i = 0, n = kind == 'Z' ? 0 : kind == 'C' ? 6 : 2; i < n; i++) { v[i] = strtod(s, &end); s = end; }
+        if (kind == 'M') CGPathMoveToPoint(p, NULL, v[0], v[1]);
+        else if (kind == 'L') CGPathAddLineToPoint(p, NULL, v[0], v[1]);
+        else if (kind == 'C') CGPathAddCurveToPoint(p, NULL, v[0], v[1], v[2], v[3], v[4], v[5]);
+        else CGPathCloseSubpath(p);
+    }
+    return p;
+}
+static void draw_logo(CGContextRef c) {
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, LOGO_X, LOGO_Y);
+    CGContextScaleCTM(c, LOGO_SCALE, LOGO_SCALE);
+    for (size_t i = 0; i < sizeof LOGO / sizeof *LOGO; i++) {
+        const logo_step *s = &LOGO[i];
+        CGMutablePathRef p = logo_path(s->path);
+        CGContextSaveGState(c);
+        if (s->kind == LOGO_INSIDE || s->kind == LOGO_SHADE) { CGContextAddPath(c, p); CGContextClip(c); }
+        if (s->kind == LOGO_SHADE) {
+            cg_line_gradient(c, (const uint32_t[]){ s->colour, s->colour, s->to, s->to }, 4, CGPointMake(s->v[0] * 2 - s->v[2], s->v[1] * 2 - s->v[3]), CGPointMake(s->v[2] * 2 - s->v[0], s->v[3] * 2 - s->v[1]));
+        } else {
+            CGContextAddPath(c, p);
+            cg_fill_colour(c, s->colour);
+            cg_stroke_colour(c, s->colour);
+            CGContextSetLineWidth(c, s->v[0]);
+            CGContextSetLineJoin(c, s->kind == LOGO_ROUND ? kCGLineJoinRound : kCGLineJoinMiter);
+            if (s->kind == LOGO_FILL) CGContextFillPath(c); else CGContextStrokePath(c);
+        }
+        CGContextRestoreGState(c);
+        CGPathRelease(p);
+    }
+    CGContextRestoreGState(c);
+}
+
 static void draw_recipe(CGContextRef c, const art_job *j) {
     static const char *const BUTTON[] = { "up", "down", "left", "right", "circle", "cross", "square", "triangle", "l", "r", "start", "select" };
     for (const char *s = j->recipe; s && *s; ) {
@@ -1054,6 +1095,7 @@ static void draw_recipe(CGContextRef c, const art_job *j) {
         if (!strcmp(kind, "word") || !strcmp(kind, "arc")) draw_word(c, name, text, x0, y0, x1, y1, kind[0] == 'a');
         else if (!strcmp(kind, "stroke")) draw_stroked(c, name);
         else if (!strcmp(kind, "dots")) draw_dots(c, j);
+        else if (!strcmp(kind, "logo")) draw_logo(c);
         else if (!strcmp(kind, "shape")) draw_shape(c, name, x0, y0, x1, y1);
         else if (!strcmp(kind, "arrows")) draw_arrows(c, j, name, x0, y0, x1, y1);
         else if (which >= 0 && !strcmp(kind, "note")) draw_note(c, j, (input_button)which, x0, y0, x1, y1);

@@ -189,13 +189,13 @@ static int chosen(void) {
 static void ask_which(void) {
     char name[VERSUS_NAME], text[512];
     versus_own_name(name, sizeof name);
-    snprintf(text, sizeof text, say("VS: up to four players play the same song, each with notes of their own. The highest score wins.\nCo-op: play one song together.\n\nYour name: %s",
-            "VS：最大4人が同じ曲をそれぞれの譜面でプレイし、スコアを競います。\n協力：1つの曲をみんなで協力してプレイします。\n\nあなたの名前：%s"), name);
+    snprintf(text, sizeof text, say("Name: %s",
+            "名前：%s"), name);
     ask(say("Online Play", "オンラインプレイ"), text, "VS", say("Co-op", "協力プレイ"), say("Change name", "名前を変更"));
     go(WHICH);
 }
 static void ask_role(void) {
-    ask("VS", say("Open a room for your friends, or join one of theirs.", "ルームを開いて友達を待つか、友達のルームに参加します。"), say("Open a room", "ルームを開く"), say("Join a room", "参加する"), "");
+    ask("VS", "", say("Open a room", "ルームを開く"), say("Join a room", "参加する"), "");
     go(ROLE);
 }
 
@@ -229,7 +229,7 @@ static void host(void) {
     snprintf(a.host, sizeof a.host, "%s", name);
     snprintf(a.name, sizeof a.name, "%s", name);
     if (link_host(&a, sizeof a)) {
-        dialog_tell("VS", say("The room could not be opened. Are you online?", "ルームを開けませんでした。インターネットに接続していますか？"));
+        dialog_tell("VS", say("Could not open the room. Check your connection.", "ルームを開けませんでした。接続を確認してください。"));
         go(GOING_HOME);
         return;
     }
@@ -266,11 +266,11 @@ static void look_for_rooms(void) {
     }
     if (g.rooms && waited() > 1.2) {
         if (g.rooms == 1 && room_by_code()) { link_join(g.room[0]); go(JOINING); return; }
-        ask(say("Join a room", "ルームに参加"), say("Whose room do you want to join?", "誰のルームに参加しますか？"), name[0], g.rooms > 1 ? name[1] : "", g.rooms > 2 ? name[2] : "");
+        ask(say("Join a room", "ルームに参加"), say("Choose a room", "ルームを選んでください"), name[0], g.rooms > 1 ? name[1] : "", g.rooms > 2 ? name[2] : "");
         go(FOUND);
     } else if (waited() > 4 || link_now() != LINK_LOOKING) {
-        ask(say("Join a room", "ルームに参加"), other ? say("That is a room for co-op. Choose Co-op to join it.", "そのルームは協力プレイ用です。「協力プレイ」から参加してください。")
-                                                  : say("There is no open VS room to be found. One is closed while a song is played.", "参加できるVSのルームが見つかりません。演奏中のルームには入れません。"),
+        ask(say("Join a room", "ルームに参加"), other ? say("That is a co-op room.", "そのルームは協力プレイ用です。")
+                                                  : say("No open VS rooms found.", "参加できるVSのルームが見つかりません。"),
             say("Try again", "もう一度"), say("Back", "戻る"), "");
         go(NONE_FOUND);
     }
@@ -520,7 +520,7 @@ static void in_room(void) {
     const int me = link_me();
     if (link_now() == LINK_LOST || me < 0) {
         leave();
-        dialog_tell("VS", say("The room is closed: the player who opened it has left, or the connection is lost.", "ルームが閉じられました。ホストが退出したか、接続が切れました。"));
+        dialog_tell("VS", say("The room was closed.", "ルームが閉じられました。"));
         return;
     }
     pthread_mutex_lock(&g_lock);
@@ -531,7 +531,7 @@ static void in_room(void) {
     pthread_mutex_unlock(&g_lock);
 
     if (asked && !g.leaving && !dialog_is_open()) {
-        ask(say("Leave the room?", "ルームを退出しますか？"), me ? say("The others go on without you.", "他のプレイヤーはそのまま続けます。") : say("It is your room: it closes for everybody.", "あなたのルームなので、全員のルームが閉じます。"),
+        ask(say("Leave the room?", "ルームを退出しますか？"), me ? "" : say("The room will close for everyone.", "ルームは全員分閉じます。"),
             say("Stay", "続ける"), say("Leave", "退出する"), "");
         g.leaving = 1;
     }
@@ -597,7 +597,7 @@ void versus_frame(void) {
         if (link_now() == LINK_GUEST && link_there() >> link_me() & 1) { room_close(); enter(); }
         else if (link_now() != LINK_JOINING && link_now() != LINK_GUEST) {
             link_leave();
-            ask(say("Join a room", "ルームに参加"), say("The room is full, or its song has begun.", "ルームが満員か、演奏が始まっています。"), say("Try again", "もう一度"), say("Back", "戻る"), "");
+            ask(say("Join a room", "ルームに参加"), say("The room is full or already playing.", "ルームが満員か、演奏が始まっています。"), say("Try again", "もう一度"), say("Back", "戻る"), "");
             go(NONE_FOUND);
         }
         break;

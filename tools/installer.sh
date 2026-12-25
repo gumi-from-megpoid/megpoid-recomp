@@ -10,6 +10,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NAME="Megpoid the Music#" FILE=Megpoid-the-Music
 OUT=$ROOT/dist/installers
 mkdir -p "$OUT" "$ROOT/build/installers"
+VERSION=$(cat "$ROOT/VERSION")
+"$ROOT/tools/version.sh" check
 [ "${1:-}" != all ] || set -- mac-arm64 mac-x64 windows-x64 windows-x86 windows-arm64 linux-x64 linux-arm64 linux-x86 android-arm64 ios-arm64
 [ $# -gt 0 ] || { sed -n 2,7p "$0"; exit 2; }
 clone() { cp -Rc "$1" "$2" 2>/dev/null || cp -R "$1" "$2"; }
@@ -20,6 +22,7 @@ for SYSTEM; do
         # the code made on the player's computer has to fit the program it comes with
         cmp -s "$FROM/kit.txt" "$KIT/kit.txt" || { echo "the kit is not of this build: tools/kit.sh $SYSTEM"; exit 1; } ;;
     esac
+    grep -q "\"$VERSION\"" "$FROM/tables/version.h" || { echo "$SYSTEM was built as another version: PLAYER=1 tools/cross.sh $SYSTEM"; exit 1; }
     rm -rf "${W:?}"; mkdir -p "$W"
     case $SYSTEM in
     mac-*)
@@ -46,7 +49,7 @@ for SYSTEM; do
         "$ROOT/tools/licenses.sh" "$W/files/licenses" kit
         find "$W/files" -name .DS_Store -delete
         cp "$ROOT/platform/windows/installer.nsi" "$ROOT/build/icons/megpoid.ico" "$W/"
-        limactl shell --workdir "$W" megpoid -- makensis -V2 -DARCH="${SYSTEM#windows-}" -DOUT="$W/setup.exe" installer.nsi
+        limactl shell --workdir "$W" megpoid -- makensis -V2 -DARCH="${SYSTEM#windows-}" -DVERSION="$VERSION" -DOUT="$W/setup.exe" installer.nsi
         mv "$W/setup.exe" "$TO"
         CHECK=$W/files ;;
     linux-*)
@@ -60,7 +63,7 @@ for SYSTEM; do
         COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --numeric-owner -cf - -C "$W/files" . | xz -T0 -6 > "$W/files.tar.xz"
         SUM=$(shasum -a 256 "$W/files.tar.xz" | cut -d' ' -f1)
         SIZE=$(du -sm "$W/files" | cut -f1)
-        sed -e "s/@SUM@/$SUM/; s/@SIZE@/$SIZE/; s/@ARCH@/${SYSTEM#linux-}/" "$ROOT/platform/linux/installer.sh" > "$W/head"
+        sed -e "s/@SUM@/$SUM/; s/@SIZE@/$SIZE/; s/@VERSION@/$VERSION/; s/@ARCH@/${SYSTEM#linux-}/" "$ROOT/platform/linux/installer.sh" > "$W/head"
         sed -i '' "s/@LINES@/$(($(wc -l < "$W/head") + 1))/" "$W/head"
         cat "$W/head" "$W/files.tar.xz" > "$TO"
         chmod +x "$TO"

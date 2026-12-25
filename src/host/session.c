@@ -221,7 +221,7 @@ static int list_found(void) {
         if (!room[i].open || room[i].players >= LINK_PLAYERS) continue;
         memcpy(&a, room[i].about, sizeof a);
         if (a.song == ~0u) {                                    /* versus.c's */
-            if (room_by_code()) menu_notice("That room is for VS: choose VS to join it", "そのルームはVS用です。「VS」から参加してください");
+            if (room_by_code()) menu_notice("That is a VS room", "そのルームはVS用です");
             continue;
         }
         a.name[sizeof a.name - 1] = a.host[sizeof a.host - 1] = 0;

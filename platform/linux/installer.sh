@@ -21,7 +21,7 @@ if [ -e "$to" ] && [ ! -f "$to/uninstall.sh" ] && [ -n "$(ls -A "$to")" ]; then 
 mkdir -p "$to"
 free=$(df -Pm "$to" | awk 'NR == 2 { print $4 }')
 [ "$free" -gt $((size * 2)) ] || fail "There is not enough free space in $to."
-say "Installing Megpoid the Music# ..."
+say "Installing Megpoid the Music# @VERSION@ ..."
 new=$(mktemp -d "$to.XXXXXX")
 trap 'rm -rf "${new:?}"' EXIT
 tail -n +@LINES@ "$0" > "$new/files.tar.xz"
