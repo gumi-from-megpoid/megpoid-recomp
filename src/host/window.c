@@ -1,4 +1,5 @@
 #include "window.h"
+#include "bench.h"
 #include "art.h"
 #include "input.h"
 #include "menu.h"
@@ -305,6 +306,7 @@ int window_step(uint32_t scripted_buttons) {
     uint8_t ax = 128, ay = 128;
     uint32_t held = input_held(&ax, &ay) | touch_held() | scripted_buttons | (osk_is_open() ? 0 : back());
     const uint32_t really = held | input_held_plain();
+    bench_step_main();
     if (!menu_is_open() || dialog_is_open() || osk_is_open()) menu_step(~0u);        /* what is held then is not for it */
     else {
         menu_step(really);

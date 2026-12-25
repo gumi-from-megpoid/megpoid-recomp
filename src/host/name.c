@@ -39,13 +39,14 @@ int name_for_game(char out[NAME_SJIS]) {
     return *out != 0;
 }
 
-void name_ask(void) {
+static void ask(const char *hint) {
     char now[NAME_SIZE];
     name_chosen(now);
-    osk_prompt_text(text_english() ? "Player name" : "プレイヤー名",
-                    text_english() ? "Leave empty to use your in-game nickname." : "空欄にするとゲーム内のニックネームになります。",
-                    now, NAME_SJIS - 2);
+    osk_prompt_text(text_english() ? "Player name" : "プレイヤー名", hint, now, NAME_SJIS - 2);
 }
+
+void name_ask(void) { ask(text_english() ? "Leave empty to use your in-game nickname." : "空欄にするとゲーム内のニックネームになります。"); }
+void name_ask_first(void) { ask(text_english() ? "Shown in online play and the online ranking." : "オンラインプレイとオンラインランキングで表示されます。"); }
 
 int name_asked(void) {
     char typed[NAME_SIZE * 2], name[NAME_SIZE];

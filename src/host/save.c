@@ -3,6 +3,7 @@
 #include "dialog.h"
 #include "menu.h"
 #include "text.h"
+#include "welcome.h"
 
 #include <psprecomp/hle.h>
 #include <stdio.h>
@@ -26,6 +27,8 @@ static int saved_at(char *out, size_t size) {
     while (*out == ' ') memmove(out, out + 1, strlen(out));
     return 1;
 }
+
+int save_there(void) { char when[80]; return saved_at(when, sizeof when); }
 
 static int ask(const char *title, const char *yes, const char *text, const char *when) {
     dialog d = { .first = 0 };

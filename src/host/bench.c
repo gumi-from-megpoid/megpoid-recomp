@@ -21,8 +21,9 @@
 #define LENGTH 70.0         /* of the song: the play is over soon after */
 
 static atomic_int g_at;         /* what the game's thread is to do, or has done: */
-enum { NOTHING, START, LOADING, PLAYING, LEAVE, HOMEWARD };
+enum { NOTHING, ASKED, START, LOADING, PLAYING, LEAVE, HOMEWARD };
 static atomic_int g_stop;       /* the player has seen enough */
+static int g_plain;             /* it ends in the main menu, not in the settings */
 
 static struct { double hz; int w, h; } g_screen;
 static const setting CHANGED[] = { SET_RESOLUTION, SET_SUPERSAMPLE, SET_MSAA, SET_FILTER, SET_FPS, SET_SMOOTH, SET_VSYNC };
@@ -157,8 +158,7 @@ out:
     return NULL;
 }
 
-int bench_start(void) {
-    if (bench_running()) return 0;
+static int start(void) {
     if (!render_ready()) {
         dialog_tell(say("Auto-detect settings", "最適な設定を探す"), say("Not available with the software renderer.", "GPUが使われていないため、計測できません。"));
         return 0;
@@ -173,6 +173,20 @@ int bench_start(void) {
     if (pthread_create(&t, NULL, measure, NULL)) { dialog_close(); atomic_store(&g_at, NOTHING); return 0; }
     pthread_detach(t);
     return 1;
+}
+
+int bench_start(void) {
+    if (bench_running()) return 0;
+    g_plain = 0;
+    return start();
+}
+
+void bench_ask(void) { int none = NOTHING; atomic_compare_exchange_strong(&g_at, &none, ASKED); }
+
+void bench_step_main(void) {
+    if (atomic_load(&g_at) != ASKED) return;
+    g_plain = 1;
+    if (!start()) atomic_store(&g_at, NOTHING);
 }
 
 void bench_frame(void) {
@@ -200,9 +214,9 @@ void bench_frame(void) {
         break;
     case HOMEWARD:
         if (stage_where() != AT_MENU || !stage_settled()) break;
-        stage_hide_menu();
+        if (!g_plain) stage_hide_menu();
         dialog_close();
-        menu_open();
+        if (!g_plain) menu_open();
         if (*g_result.title) { snprintf(g_result.choice[0], sizeof g_result.choice[0], "OK"); dialog_open(&g_result); }
         atomic_store(&g_at, NOTHING);
         break;

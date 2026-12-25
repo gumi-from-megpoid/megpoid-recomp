@@ -11,6 +11,7 @@ void name_chosen(char out[NAME_SIZE]);
 int  name_for_game(char out[NAME_SJIS]);
 /* Asks the player for one: the prompt of osk.h opens. */
 void name_ask(void);
+void name_ask_first(void);                      /* with what it is for */
 /* Once in a while after that, by whoever asked: 1 when it is answered, and what was entered is kept. */
 int  name_asked(void);
 

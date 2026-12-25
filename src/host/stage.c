@@ -6,6 +6,7 @@
 #include "scores.h"
 #include "unlock.h"
 #include "versus.h"
+#include "welcome.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
@@ -21,12 +22,14 @@
 #define SOUNDS  0x08C916D0u         /* and of the music in the menus */
 enum { NEXT = 4, SONG = 0x20, KIND = 0x24, LEVEL = 0x28, SONGS = 0x1AF0, PLAYER = 0x1D90 };          /* in GAME */
 enum { TO_MENU = 2, TO_SONG = 8 };                                                      /* NEXT */
+#define TO_TUTORIAL 8               /* four bytes on */
 #define FADER 0x1E54u               /* in WINDOWS */
 
 #define OPEN_PAGE  0x08AA56F8u
 #define CLOSE_PAGE 0x08AA54C4u
 #define FADE       0x08AA0E48u      /* of a menu's picture */
 #define MENU_PAGE  "0200_GameMenu.xaml.bim"
+#define NEW_GAME   0x08885A20u      /* what "New Game" does */
 #define READY      0x088CBC84u      /* what the button at the end of the choice of a song does */
 
 /* The song's scene, and what is in it. */
@@ -125,6 +128,21 @@ int stage_home(void) {
     return 1;
 }
 
+/* What "New Game" does, once its page is there and the game has looked for a saved one. */
+int stage_new_game(int frames) {
+    if (frames < 5 || !game() || psp_read8(game() + 6) & 0x10) return 0;
+    call(NEW_GAME, 0, 0, 0);
+    return 1;
+}
+
+int stage_tutorial(void) {
+    if (g.where != AT_MENU || !stage_settled() || g.step != STAGE_IDLE) return 0;
+    fade_menu();
+    flag(8, TO_TUTORIAL);
+    psp_write8(psp_read32(SOUNDS) + 0x38, 0);
+    return 1;
+}
+
 int stage_any_song(void) {
     const uint32_t from = game() ? psp_read32(game() + SONGS) : 0, to = from ? psp_read32(game() + SONGS + 4) : 0;
     for (uint32_t at = from; at < to; at += 4) if (psp_read32(psp_read32(at) + 0x94)) return (int)psp_read32(psp_read32(at) + 8);
@@ -185,6 +203,7 @@ int stage_on_frame(void) {
     unlock_on_frame();
     walk();
     home_frame();
+    welcome_frame();
     bench_frame();
     versus_frame();
     ranks_frame();

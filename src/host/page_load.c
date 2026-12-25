@@ -1,4 +1,5 @@
 #include "page.h"
+#include "welcome.h"
 
 #include "../port/port.h"
 
@@ -33,9 +34,11 @@ int page_on_load(void) {
     if (!d || !memmem(d, n, "UserControl", 11)) return 0;
     bimv *root = bimv_read(d, n);
     if (root && page_edit(root)) {
+        /* With nothing to load, there is nothing to choose either. */
+        const int alone = !save_there() && page_hide_start(root);
         size_t size;
         uint8_t *now = bimv_write(root, &size);
-        if (now && size <= n) memcpy(d, now, size);
+        if (now && size <= n) { memcpy(d, now, size); if (alone) welcome_new_game(); }
         else fprintf(stderr, "page: %s does not fit in its place\n", bimv_text(root->item[1], "Class"));
         free(now);
     }

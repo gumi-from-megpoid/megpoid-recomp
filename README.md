@@ -131,9 +131,13 @@ to give to others; everyone brings their own disc image.
 | iPhone, iPad | `...-ios-arm64.ipa` | It has to be signed as it is installed, see "iPhone and iPad" below |
 
 At its first start the program asks for the disc image (`.iso`, ULJM-06226), takes the game out of it and starts. On a computer
-it then also recompiles the game for that computer, once, which takes some minutes; "Play without waiting" starts at once. Until
-it is recompiled, and always on phones, where programs may not make code, the game runs in an interpreter
+it then also recompiles the game for that computer, once, which takes some minutes. If that is stopped or fails,
+and always on phones, where programs may not make code, the game runs in an interpreter
 (`src/host/interp.c`): the same game, with more work for the processor. Nothing is downloaded or sent.
+
+Without a saved game, "Press Start" leads straight to the main menu. The first time there, the game asks for your player name, whether
+to upload your scores to the online ranking, whether to run the graphics benchmark, and whether to play the tutorial. All of it can be changed
+or done later: the first three in Settings, the tutorial in the main menu.
 
 "Setup and consoles" in Settings, under General, opens that page again. On a computer it also builds the 3DS and the PS2 version
 from your disc into a folder you choose; it converts the movie and all songs, so give it several minutes. The PS2 version cannot
@@ -148,7 +152,7 @@ be built on 32-bit Linux, and there the program python3 has to be installed for 
 | GUMI's Room | Works: talking, presents, outfits, gallery, player, diary, and placing, moving and clearing what is on the walls, the floor and the shelf |
 | My Data | Opens and draws |
 | Saving and loading | Work, from Save/Load in the menu too; saves are kept in `data/ms` |
-| Tutorial | Starts; not played through |
+| Tutorial | Works |
 | Shop, options | Open and draw |
 | Diary | Works, in English too |
 | Playlists in the player | Can be edited and renamed |
@@ -324,7 +328,7 @@ in the first dialog of Online Play. It is used in VS, in co-op and in the online
 "Ranking" in the main menu shows the best scores of everybody for each song and difficulty, and where you stand. Left and
 right change the difficulty.
 
-Your scores are sent only if you agree: the game asks after the first song you clear, and "Upload high scores" in Settings
+Your scores are sent only if you agree: the game asks at the first start, and "Upload high scores" in Settings
 turns it on or off. Then every song cleared alone or in VS counts, and the bests of your saved game are sent once. What is sent is
 your name, the score, the combo and the judgements. Without a connection they are kept and sent later. Options on the ranking
 page changes the name and deletes everything of yours from the server.
@@ -530,7 +534,7 @@ connection. `link.c` carries a table of small records between the players over U
 the other side has not confirmed, so a lost one costs no time. `session.c` puts it in place of the
 game's session and makes room for four players, and `room.c` has the dialogs about codes.
 VS is `versus.c`, with its rules in `match.c`, its pages in `lobby.c` and the others' notes in `bars.c`.
-`pace.c` keeps the frame rate. `stage.c` starts and ends songs for it, and for `bench.c`, which finds the best graphics settings.
+`welcome.c` has the first start. `pace.c` keeps the frame rate. `stage.c` starts and ends songs for it, and for `bench.c`, which finds the best graphics settings.
 
 `render.c` decides what is drawn and `gpu.h` is what it asks of a graphics system: `gpu_metal.m`,
 `gpu_d3d11.c`, or `gpu_sdl.c` for Vulkan. `src/port` has the rest of what differs between systems, and `touch.c`

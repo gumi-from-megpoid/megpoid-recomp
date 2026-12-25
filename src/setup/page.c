@@ -17,11 +17,11 @@
 /* In units (look.h) from the left and top of the page's middle 960 by 544. */
 enum { X = 120, W = 720, Y = 84, H = 420, TEXT_X = X + 34, TEXT_W = W - 68, BUTTON_W = 440, BUTTON_H = 42, BUTTON_GAP = 12, FOOT = 26, BAR_Y = 330 };
 
-typedef enum { DO_PLAY, DO_ISO, DO_CODE, DO_3DS, DO_PS2, DO_STOP, DO_SKIP, DO_BACK, DO_SHOW, DO_QUIT } act;
+typedef enum { DO_PLAY, DO_ISO, DO_CODE, DO_3DS, DO_PS2, DO_STOP, DO_BACK, DO_SHOW, DO_QUIT } act;
 static const both NAME[] = {
     [DO_PLAY] = { "Play", "ゲームを始める" }, [DO_ISO] = { "Choose the disc image", "ディスクイメージを選ぶ" }, [DO_CODE] = { "Recompile the game", "ゲームを再コンパイル" },
     [DO_3DS] = { "Build the 3DS version", "3DS版を作成" }, [DO_PS2] = { "Build the PS2 version", "PS2版を作成" }, [DO_STOP] = { "Stop", "中止" },
-    [DO_SKIP] = { "Play without waiting", "待たずに始める" }, [DO_BACK] = { "Back", "戻る" }, [DO_SHOW] = { "Show the folder", "フォルダを開く" }, [DO_QUIT] = { "Quit", "終了" },
+    [DO_BACK] = { "Back", "戻る" }, [DO_SHOW] = { "Show the folder", "フォルダを開く" }, [DO_QUIT] = { "Quit", "終了" },
 };
 
 static enum { HOME, WORKING, TOLD } g_at;
@@ -42,7 +42,6 @@ int  setup_quit(void) { return g_quit; }
 static void list(void) {
     g_acts = 0;
 #define ADD(a) g_act[g_acts++] = (a)
-    job_kind kind;
     switch (g_at) {
     case HOME: {
         const int have = job_have_game();
@@ -57,8 +56,7 @@ static void list(void) {
         break;
     }
     case WORKING:
-        job_now(&kind, NULL);
-        ADD(kind == JOB_CODE ? DO_SKIP : DO_STOP);
+        ADD(DO_STOP);
         break;
     case TOLD:
         if (!g_tell) ADD(DO_SHOW);
@@ -135,7 +133,6 @@ static void act_on(act a, SDL_Window *window) {
     case DO_ISO: case DO_3DS: case DO_PS2: choose(a, window); break;
     case DO_CODE: start(JOB_CODE, ""); break;
     case DO_STOP: job_stop(); go(HOME); break;
-    case DO_SKIP: job_stop(); g_open = 0; break;
     case DO_SHOW: window_open_folder(job_result()); break;
     case DO_BACK: go(HOME); break;
     case DO_QUIT: g_quit = 1; break;

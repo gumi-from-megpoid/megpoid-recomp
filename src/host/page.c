@@ -1,4 +1,5 @@
 #include "page.h"
+#include "welcome.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -50,6 +51,13 @@ static void each(bimv *e, void (*what)(bimv *)) {
     for (int i = 0; in && i < in->count; i++) each(in->item[i], what);
 }
 
+static void hide(bimv *e) { if (with(e)) bimv_set(with(e), "Visibility", bimv_string("Collapsed")); }
+static void drop(bimv *e, const char *key) {
+    bimv *w = with(e);
+    for (int i = 0; w && i + 1 < w->count; i += 2)
+        if (w->item[i]->type == BIMV_STRING && !strcmp(w->item[i]->s, key)) { take(w, i); take(w, i); return; }
+}
+
 /* ---- pages with something to take out ------------------------------------- */
 
 static int start_menu(bimv *root) {
@@ -59,6 +67,24 @@ static int start_menu(bimv *root) {
     remove_named(root, "image12");
     bimv_set(with(load), "Margin", bimv_string("0,0,-85,40"));
     bimv_set(with(new), "Margin", bimv_string("0,0,-84,11"));
+    return 1;
+}
+
+int page_hide_start(bimv *root) {
+    static const char *const BUTTON[] = { "canvas1", "canvas" };
+    if (strcmp(has(root, "Class"), "StartMenu.MainPage")) return 0;
+    for (int i = 0; i < 2; i++) {
+        bimv *b = find(root, BUTTON[i]);
+        if (!b) return 0;
+        drop(b, "KeyDown");
+        /* Its pictures, and what animates them. */
+        for (bimv *in = inside(b); in && in->count; ) {
+            char name[64];
+            snprintf(name, sizeof name, "%s", has(in->item[0], "Name"));
+            take(in, 0);
+            if (*name) remove_named(root, name);
+        }
+    }
     return 1;
 }
 
@@ -85,12 +111,6 @@ static int save_menu(bimv *root) {
 /* The last of four rows, and the plate behind them ends higher. The game looks for these parts by name when
  * the page opens, so they stay, unseen and out of the cursor's way. */
 #define OPTION_ROW 23
-static void hide(bimv *e) { if (with(e)) bimv_set(with(e), "Visibility", bimv_string("Collapsed")); }
-static void drop(bimv *e, const char *key) {
-    bimv *w = with(e);
-    for (int i = 0; w && i + 1 < w->count; i += 2)
-        if (w->item[i]->type == BIMV_STRING && !strcmp(w->item[i]->s, key)) { take(w, i); take(w, i); return; }
-}
 static void option_plate(bimv *e) {
     /* The page's title, further from the hints. */
     if (!strcmp(has(e, "Source"), "option")) set_number(e, "Canvas.Left", 172);
@@ -114,8 +134,9 @@ static int option_menu(bimv *root) {
     return 1;
 }
 
-/* There is no mouse on a PSP; without this there is room for another button. */
-static void no_mouse(bimv *e) { drop(e, "IsHitTestVisible"); }
+/* Each text is alone in its button, so its depth says nothing; without it there is room for two more buttons.
+ * IsHitTestVisible has to stay: a text without it turns red once it was chosen. */
+static void no_depth(bimv *e) { if (!strcmp(kind(e), "TextBlock")) drop(e, "Canvas.ZIndex"); }
 
 /* The main menu: buttons for the settings and the online ranking, after the last one, and the co-op is one way of two to play online.
  * What an item does by itself is in a list of its own; the new ones have none: see home.c. */
@@ -136,7 +157,7 @@ static int game_menu(bimv *root) {
         bimv_set(with(text), "Text", bimv_string(NEW[n].text));
         bimv_add(inside(box), item);
     }
-    each(box, no_mouse);
+    each(box, no_depth);
     bimv_set(with(online), "Text", bimv_string("\x83\x49\x83\x93\x83\x89\x83\x43\x83\x93\x83\x76\x83\x8C\x83\x43"));      /* Online Play */
     return 1;
 }

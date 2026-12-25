@@ -3,8 +3,12 @@
 #ifndef MEGPOID_BENCH_H
 #define MEGPOID_BENCH_H
 
-/* Main thread. 0 if it cannot be done now. */
+/* Main thread. 0 if it cannot be done now. It ends in the settings. */
 int  bench_start(void);
+/* The same from any thread, but it ends in the main menu. */
+void bench_ask(void);
+/* Main thread, all the time: begins what was asked for. */
+void bench_step_main(void);
 /* Until the player is back at the main menu. Any thread. */
 int  bench_running(void);
 /* The game's thread, once in a frame. */

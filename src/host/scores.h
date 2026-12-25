@@ -3,6 +3,8 @@
 #ifndef MEGPOID_SCORES_H
 #define MEGPOID_SCORES_H
 
+#include "dialog.h"
+
 #include <stdint.h>
 
 /* After the settings. */
@@ -23,6 +25,9 @@ int  scores_asked_server(void);
 void scores_send(void);
 /* Takes the player and all their scores off the server. */
 void scores_forget(void);
+/* The question whether to: 0 if there is no server or it is answered already. And the answer. */
+int  scores_question(dialog *d);
+void scores_answered(int yes);
 int  scores_waiting(void);          /* how many are to be sent */
 
 /* A chart's ranking. */

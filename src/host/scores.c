@@ -12,6 +12,7 @@
 #include "stage.h"
 #include "text.h"
 #include "versus.h"
+#include "welcome.h"
 #include "../port/http.h"
 #include "../port/port.h"
 
@@ -341,29 +342,39 @@ static void add_saved(void) {
     if (n) settings_set_text(FROM_SAVE, url);       /* they are in the file now, which is sent until all of it is */
 }
 
-/* The first time there is something to send, back from the song. */
+int scores_question(dialog *d) {
+    char url[SCORES_URL], done[8], name[VERSUS_NAME];
+    settings_text(ASKED, done, sizeof done);
+    scores_server(url);
+    if (*done || !*url || settings_get(SET_SCORES)) return 0;
+    versus_own_name(name, sizeof name);
+    *d = (dialog){ .first = 0 };
+    snprintf(d->title, sizeof d->title, "%s", say("Online ranking", "オンラインランキング"));
+    snprintf(d->text, sizeof d->text, say("Upload your best scores to the online ranking?\n\nScores and your name (%s) are public.",
+             "ベストスコアをオンラインランキングに送信しますか？\n\nスコアとあなたの名前（%s）は公開されます。"), name);
+    snprintf(d->choice[0], sizeof d->choice[0], "%s", say("Upload", "送信する"));
+    snprintf(d->choice[1], sizeof d->choice[1], "%s", say("No", "しない"));
+    return 1;
+}
+
+void scores_answered(int yes) {
+    settings_set_text(ASKED, "1");
+    if (yes) settings_set(SET_SCORES, 1);
+}
+
+/* Who was not asked at the first start is, the first time there is something to send, back from the song. */
 static void ask_once(void) {
     static int asking;
-    char url[SCORES_URL], done[8];
+    dialog d;
     if (asking) {
         const int a = dialog_answer();
         if (a == DIALOG_WAITING && dialog_is_open()) return;
         asking = 0;
-        settings_set_text(ASKED, "1");
-        if (a == 0) settings_set(SET_SCORES, 1);
+        scores_answered(a == 0);
         return;
     }
-    if ((stage_where() != AT_LIST && stage_where() != AT_MENU) || !stage_settled() || stage_now() != STAGE_IDLE || dialog_is_open() || osk_is_open() || menu_is_open() || lobby_is_open()) return;
-    if (settings_get(SET_SCORES) || !scores_waiting()) return;
-    settings_text(ASKED, done, sizeof done);
-    scores_server(url);
-    if (*done || !*url) return;
-    dialog d = { .first = 0 };
-    snprintf(d.title, sizeof d.title, "%s", say("Online ranking", "オンラインランキング"));
-    snprintf(d.text, sizeof d.text, say("Upload your best scores to the online ranking?\n\nScores and your name (%s) are public.",
-             "ベストスコアをオンラインランキングに送信しますか？\n\nスコアとあなたの名前（%s）は公開されます。"), g_name);
-    snprintf(d.choice[0], sizeof d.choice[0], "%s", say("Upload", "送信する"));
-    snprintf(d.choice[1], sizeof d.choice[1], "%s", say("No", "しない"));
+    if ((stage_where() != AT_LIST && stage_where() != AT_MENU) || !stage_settled() || stage_now() != STAGE_IDLE || welcome_busy() || dialog_is_open() || osk_is_open() || menu_is_open() || lobby_is_open()) return;
+    if (settings_get(SET_SCORES) || !scores_waiting() || !scores_question(&d)) return;
     dialog_open(&d);
     asking = 1;
 }

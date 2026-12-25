@@ -1,5 +1,6 @@
 /* page_test <file>...: edits each of the game's pages, and looks whether it still fits where it was. */
 #include "../src/host/page.h"
+#include "../src/host/welcome.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,14 @@ static int lists(const bimv *b) {
     return n;
 }
 
+/* Texts that the game may choose, which it then turns red. */
+static int choosable(const bimv *b) {
+    if (b->type != BIMV_LIST) return 0;
+    int n = b->count > 1 && b->item[0]->type == BIMV_STRING && !strcmp(b->item[0]->s, "TextBlock") && b->item[1]->type == BIMV_DICT && !bimv_get(b->item[1], "IsHitTestVisible");
+    for (int i = 0; i < b->count; i++) n += choosable(b->item[i]);
+    return n;
+}
+
 int main(int argc, char **argv) {
     int pages = 0, changed = 0;
     for (int i = 1; i < argc; i++) {
@@ -38,13 +47,22 @@ int main(int argc, char **argv) {
         bimv *b = got == n ? bimv_read(d, n) : NULL;
         if (b && named(b, "UserControl")) {
             pages++;
-            const int had = lists(b), cut = named(b, "StartMenu_DataIns") || named(b, "Menu_DLC_select") || named(b, "Option_dis_select");
+            const int had = lists(b), red = choosable(b), cut = named(b, "StartMenu_DataIns") || named(b, "Menu_DLC_select") || named(b, "Option_dis_select");
             if (page_edit(b)) {
                 changed++;
                 size_t size;
                 uint8_t *w = bimv_write(b, &size);
                 if (!cut && lists(b) < had) fail("has lost something");
+                if (named(b, "GameMenu.MainPage") && choosable(b) > red) fail("has a text that turns red");
                 if (size > n) fail("is longer than it was");
+                bimv *alone = bimv_copy(b);
+                if (page_hide_start(alone)) {
+                    size_t less;
+                    free(bimv_write(alone, &less));
+                    if (less > n) fail("is longer than it was, without its buttons");
+                    if (named(alone, "StartMenu_select") || named(alone, "StartMenu_Load_select")) fail("still has its buttons");
+                }
+                bimv_free(alone);
                 bimv *again = bimv_read(w, size);
                 if (!again) fail("cannot be read back");
                 else if (named(again, "StartMenu_DataIns") || named(again, "Menu_DLC_select") || named(again, "Option_dis_select")) fail("still has what was to go");
