@@ -11,9 +11,10 @@ online play for four.
 You need your own copy of the game: the program asks for your disc image when it first starts. None of the game's files or code are
 in this repository or in the installers. See [Installing](#installing).
 
-This is a static recompilation in the manner of [ProjectDivaRecomp](https://github.com/Rhalekey/ProjectDivaRecomp), on the same
-toolkit, [psprecomp](https://github.com/Rhalekey/psprecomp). The game's 9,942 functions are turned into C and compiled to a
+This is a static recompilation. The game's 9,942 functions are turned into C and compiled to a
 native program; the PSP's firmware, graphics and sound are replaced by a host written for it.
+
+If you want to make a HD texture pack, new models, different translations, or other additions to this, please submit PRs or feedback!
 
 **Contents:** [Features](#features) · [Systems](#systems) · [Installing](#installing) · [State](#state) ·
 [Building](#building) · [Controls](#controls) · [Playing online](#playing-online) · [Online ranking](#online-ranking) ·
@@ -25,7 +26,7 @@ native program; the PSP's firmware, graphics and sound are replaced by a host wr
 ### Sharp at any size, 60 frames a second and up
 
 Everything is drawn at the size of the window, with menu text and buttons redrawn in high definition. The first setting is a
-steady 60 frames a second; 30 as on the PSP, and up to 240 if the display has it, are there too. The timing of the notes is the same at all
+steady 60 frames a second; 30 as on the PSP, and up to 240 if the display has it. The timing of the notes is the same at all
 of them. More under [Frame rate](#frame-rate).
 
 ![Love Will Surely Soar☆ on Challenge](docs/images/challenge.webp)
@@ -328,9 +329,6 @@ turns it on or off. Then every song cleared alone or in VS counts, and the bests
 your name, the score, the combo and the judgements. Without a connection they are kept and sent later. Options on the ranking
 page changes the name and deletes everything of yours from the server.
 
-The scores are kept by a server that somebody has to run, a Cloudflare Worker that fits the free plan: see `server/README.md`. Its address
-is built in with `src/host/scores_server.h`. For a server of your own, enter its address under "Ranking server" in Settings.
-
 ## Settings
 
 Settings is a button of the main menu. It works with the keyboard, a controller, the mouse or touch, and everything is kept in `data/settings.ini`.
@@ -403,17 +401,6 @@ opening movie, `data/lyrics/OPENING.srt` is shown if you make one.
 With the Discord app running on the same computer, your status shows whether you are in the menus or in a
 song, how far you are and your score. There is nothing to set up. General in Settings says
 whether it is connected, and turns it off.
-
-For whoever maintains the project: Discord shows every status under the name of a registered application,
-so the project needs one, once, for all its players.
-
-1. Make an application at <https://discord.com/developers/applications>. Its name is what is shown after
-   "Playing".
-2. Put its Application ID into `src/host/discord_id.h` and build. The ID is public and can be committed.
-   No bot, token or secret is needed.
-
-This is done for this repository; without an ID a build shows nothing on Discord. `discord_client_id=<ID>` in
-`data/settings.ini` uses another application instead of the one built in.
 
 ## Mods
 
