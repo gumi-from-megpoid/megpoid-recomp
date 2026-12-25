@@ -7,19 +7,34 @@
  *
  * Requests and answers are lines of text with tabs between their fields, which a game in C reads easily. A player is
  * known by "Authorization: Bearer <64 hex digits>", which their game has made up; the hash of that is what is kept. */
+import { CHARTS } from "./charts.js";
 import { page, chartPage } from "./page.js";
 
 const LEVELS = 4, OWN_SONGS = 30, MOST_LINES = 40, MOST_BODY = 16384, MOST_CHARTS = 1200, NAME = 17, TITLE = 120, ROWS = 50;
-/* The game shares 18000 points among a song's judgements (4, 3, 2, 1 and 0 parts for brilliant to miss) and 12000 among
- * its combos, where the nth hit in a row gets n - 1 parts. */
-const FOR_NOTES = 18000, FOR_COMBO = 12000, MOST_NOTES = 5000;
+const MOST_NOTES = 5000;
+/* The game's own rule. Each difficulty has its points: 60 % are shared among the judgements, 40 % among the combos.
+ * A judgement has 4, 3, 2, 1 or 0 parts, for brilliant to miss. A held note is judged twice, at its beginning and its end (once if
+ * the beginning was missed), but takes the parts of three. Two notes that come together, both brilliant or great, count double: up to
+ * 8 parts more. Tapping while a note is held adds a little, too. So a perfect play has more than the difficulty's points.
+ * The nth hit in a row has n - 1 parts of the combos'. */
+const POINTS = [30000, 50000, 70000, 100000], FOR_NOTES = 0.6, FOR_COMBO = 0.4, SLACK = 20;
+/* Of a mod's song the chart is not known: any note may come together with another, or be held, for up to ten seconds. */
+const HELD_AT_MOST = 66;
 
-/* The most a player can have with these. A held note is judged twice, or once if its beginning was missed, and counts
- * for three presses; how many of them there are is not known here, so this is a little generous. */
-export function most([brilliant, great, good, fine, miss], combo) {
-    const all = brilliant + great + good + fine + miss, hit = brilliant + great + good;
-    const lost = (great + 2 * good + 3 * fine + 4 * miss) / (6 * (all + miss));
-    return FOR_NOTES * (1 - lost) + (all > 1 ? FOR_COMBO * Math.min(1, hit * Math.max(0, combo - 1) / (all * (all - 1))) : 0);
+/* The most a player can have with these, or 0 if the song cannot give these judgements. */
+export function most(song, level, [brilliant, great, good, fine, miss], combo) {
+    const all = brilliant + great + good + fine + miss, hit = brilliant + great + good, fit = brilliant + great;
+    const [notes, held, together, holding] = CHARTS[song - 1]?.[level - 1] ?? [all, 0, all, HELD_AT_MOST * all];
+    const judged = notes + held;
+    if (all > judged || combo > judged) return 0;
+    const parts = 4 * brilliant + 3 * great + 2 * good + fine + 8 * Math.min(together, fit) + holding;
+    const combos = judged > 1 ? Math.min(1, hit * Math.max(0, combo - 1) / (judged * (judged - 1))) : 0;
+    return POINTS[level - 1] * (FOR_NOTES * parts / (4 * (judged + held)) + FOR_COMBO * combos) + SLACK;
+}
+/* The same for a best out of a saved game, of which only the combo is known. */
+export function mostWith(song, level, combo) {
+    const chart = CHARTS[song - 1]?.[level - 1], judged = chart ? chart[0] + chart[1] : Math.max(combo, 1);
+    return combo > judged ? 0 : most(song, level, [judged, 0, 0, 0, 0], combo);
 }
 const GRADES = 4;                       /* 0 all brilliant to good .. 3 cleared, 4 not known; what is not cleared has no score here */
 
@@ -50,12 +65,12 @@ function readScore(f) {
     if (song > OWN_SONGS && (keyOf(title) !== song || clean(title, TITLE) !== title)) return null;
     const best = { song, level, score, combo, counts: counts.join(" "), grade, title: song > OWN_SONGS ? title : "" };
     /* Out of a saved game, which keeps the points and the combo only. */
-    if (grade === GRADES) return score >= 1 && score <= FOR_NOTES + FOR_COMBO && combo >= 1 && combo <= MOST_NOTES && counts.every(n => !n) ? best : null;
+    if (grade === GRADES) return score >= 1 && combo >= 1 && combo <= MOST_NOTES && score <= mostWith(song, level, combo) && counts.every(n => !n) ? best : null;
     const notes = counts.reduce((a, b) => a + b), hit = counts[0] + counts[1] + counts[2];
     if (score < 1 || notes < 1 || notes > MOST_NOTES || combo > hit || !hit || grade > GRADES) return null;
     /* The game's own rule: 0 is without a bad or a miss, 1 without a miss, 2 and 3 with misses. */
     if (grade !== (counts[4] ? (grade === 2 ? 2 : 3) : counts[3] ? 1 : 0)) return null;
-    return score > most(counts, combo) ? null : best;
+    return score > most(song, level, counts, combo) ? null : best;
 }
 
 async function keyFrom(request) {

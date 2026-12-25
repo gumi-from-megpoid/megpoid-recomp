@@ -28,7 +28,7 @@ On the free plan, Workers answers 100,000 requests a day, and D1 reads 5 million
 
 ## Cheating
 
-The server refuses scores that cannot come out of the game's scoring: more than 30,000 points, more points than the judgements and combo give, or a song that was failed. Scores are still counted on the player's own device, so someone determined can send a made-up one that is possible. Bests from an older saved game come with points and combo only, and are checked only against the maximum.
+The server refuses scores that cannot come out of the game's scoring: more points than the judgements and combo can give in that song, more judgements than it has notes, or a song that was failed. How many notes each of the game's songs has is in `src/charts.js`, and the rule is `most()` in `src/worker.js`. For songs from mods, whose notes the server does not know, the limit is loose. Scores are still counted on the player's own device, so someone determined can send a made-up one that is possible. Bests from an older saved game come with points and combo only, and are checked against the most that combo can give.
 
 To remove a player, find their number, then delete their scores and them:
 
