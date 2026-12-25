@@ -1,11 +1,12 @@
 #include "text.h"
+#include "art.h"
 #include "settings.h"
+#include "../port/port.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
 #include <psprecomp/mem.h>
 
-#include <CoreFoundation/CoreFoundation.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -21,6 +22,8 @@ typedef struct { uint64_t key; const char *english; } entry;
 #define PRINT  0x08AEC824u
 #define UPLOAD 0x08AEE0B8u     /* a box's pixels to its texture */
 #define MEASURE 0x08AEC718u
+#define STRING_PRINT 0x08B0FD60u /* (string, format, ...) */
+#define PERCENT_S    0x08C495E4u /* "%s" */
 #define TEXTURE_LOCK   0x08AECCACu   /* where a box's texture has its pixels */
 #define TEXTURE_UNLOCK 0x08AECCC8u
 
@@ -127,13 +130,10 @@ static int translate(const char *s, char *out) {
 }
 
 void text_translated(char *s, int size) {
-    char sjis[MAX_TEXT], english[MAX_TEXT];
-    CFStringRef t = CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8);
-    if (t && CFStringGetCString(t, sjis, sizeof sjis, kCFStringEncodingDOSJapanese) && translate(sjis, english)) {
-        CFRelease(t);
-        if ((t = CFStringCreateWithCString(NULL, english, kCFStringEncodingDOSJapanese))) CFStringGetCString(t, s, size, kCFStringEncodingUTF8);
-    }
-    if (t) CFRelease(t);
+    char english[MAX_TEXT];
+    void *pool = pool_in();
+    if (translate(str_to_sjis(s), english)) snprintf(s, (size_t)size, "%s", str_from_sjis(english, strlen(english)));
+    pool_out(pool);
 }
 
 /* ---- drawing ---------------------------------------------------------------- */
@@ -142,10 +142,21 @@ typedef struct { int row_bytes, rows, x, y, advance; const uint8_t *bits; } glyp
 
 /* The game's font: a header, a table of 16 bytes a glyph, and their pixels, 2 bits each. */
 static glyph glyph_of(uint32_t font, uint16_t code) {
+    const uint32_t table = psp_read32(font + 4);
+#ifdef MEGPOID_CONSOLE                               /* which has not the memory for an index of them all */
+    static struct { uint32_t table; uint16_t code, at; } known[256];
+    typeof(*known) *k = &known[(code ^ code >> 8 ^ table >> 4) & 255];
+    if (k->table != table || k->code != code) {
+        const uint32_t count = psp_read32(psp_read32(font) + 4);
+        *k = (typeof(*k)){ table, code, 0 };
+        for (uint32_t n = 0; n < count && n < 0xFFFF; n++) if (psp_read16(table + n * 16) == code) { k->at = (uint16_t)(n + 1); break; }
+    }
+    const uint32_t i = k->at;
+    if (!i && code != '_') return glyph_of(font, '_');
+#else
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* the renderer writes too */
     static uint32_t known;
     static uint16_t index[0x10000];
-    const uint32_t table = psp_read32(font + 4);
     pthread_mutex_lock(&lock);
     if (known != table) {
         const uint32_t count = psp_read32(psp_read32(font) + 4);
@@ -155,6 +166,7 @@ static glyph glyph_of(uint32_t font, uint16_t code) {
     }
     const uint32_t i = index[code] ? index[code] : index['_'];
     pthread_mutex_unlock(&lock);
+#endif
     if (!i) return (glyph){ 0 };
     const uint32_t e = table + (i - 1) * 16;
     glyph g = { psp_read16(e + 2), psp_read8(e + 5), (int8_t)psp_read8(e + 6), (int8_t)psp_read8(e + 7), psp_read8(e + 8), NULL };
@@ -298,6 +310,11 @@ static void draw_english(uint32_t box, int x, int y, int colour, int place, cons
 /* Every text box in use and what was printed in it, so that it can be printed again. */
 typedef struct { int x, y, colour, place; char *text; } printed;
 typedef struct { uint32_t box; int transparent, count, measured, measured_w, unknown; printed print[8]; } record;
+#ifdef MEGPOID_CONSOLE
+enum { MORE_BOXES = 32 };
+#else
+enum { MORE_BOXES = 256 };
+#endif
 static record *g_box;
 static int g_boxes, g_room;
 
@@ -305,10 +322,10 @@ static record *find(uint32_t box, int add) {
     for (int i = 0; i < g_boxes; i++) if (g_box[i].box == box) return &g_box[i];
     if (!add) return NULL;
     if (g_boxes == g_room) {
-        record *more = realloc(g_box, (size_t)(g_room + 256) * sizeof *more);
+        record *more = realloc(g_box, (size_t)(g_room + MORE_BOXES) * sizeof *more);
         if (!more) return NULL;
         g_box = more;
-        g_room += 256;
+        g_room += MORE_BOXES;
     }
     g_box[g_boxes] = (record){ .box = box };
     return &g_box[g_boxes++];
@@ -357,6 +374,90 @@ int text_on_print(void) {
     return 1;
 }
 
+/* ---- the diary ---------------------------------------------------------------- */
+
+/* The diary has pictures in its lines, as "||||name||||", and "%%-8%%" to move one: the game takes those
+ * out, leaves two spaces for a picture, and places each by the width of what is before it, with "__" for
+ * the pictures there. So the English goes in before that, and those widths are of the letters drawn here. */
+#define PICTURE_WIDE 16
+
+static void ink(uint32_t font, uint16_t code, int *top, int *bottom);
+
+/* The latest, without spaces and pictures. */
+enum { DIARY_KEPT = 8 };
+static char g_diary[DIARY_KEPT][MAX_TEXT];
+static int g_diaries;
+
+static void letters_only(const char *s, char *out) {
+    while (*s) {
+        if (!strncmp(s, "||||", 4)) { const char *e = strstr(s + 4, "||||"); if (e) { s = e + 4; continue; } }
+        if (*s == ' ' || *s == '_') s++;
+        else if ((uint8_t)s[0] == 0x81 && s[1] == 0x40) s += 2;   /* a wide space */
+        else if (lead_byte((uint8_t)*s) && s[1]) { *out++ = *s++; *out++ = *s++; }
+        else *out++ = *s++;
+    }
+    *out = 0;
+}
+
+/* Whether a string is one of those, or (`part`) how a line of one begins. */
+static int in_diary(const char *s, int part) {
+    char t[MAX_TEXT];
+    if (!g_diaries || !text_english() || strlen(s) >= MAX_TEXT) return 0;
+    letters_only(s, t);
+    const size_t n = strlen(t);
+    for (int i = 0; i < DIARY_KEPT; i++) {
+        if (!g_diary[i][0]) continue;
+        if (!part) { if (!strcmp(t, g_diary[i])) return 1; continue; }
+        for (const char *l = g_diary[i]; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) if (!strncmp(l, t, n)) return 1;
+    }
+    return 0;
+}
+
+static float letters_wide(uint32_t font, const char *s, const char *end) {
+    int top, bottom;
+    if (!settings_get(SET_GRAPHICS)) return (float)width_of(font, s, end);
+    ink(font, 'H', &top, &bottom);
+    return art_text_width(s, (int)(end - s), bottom + 1 - top);
+}
+
+/* The next picture in a line, in either form, or its end; `after` is what follows. */
+static const char *next_picture(const char *s, const char *end, const char **after) {
+    for (; s < end; s++) {
+        if (s + 1 < end && ((s[0] == ' ' && s[1] == ' ') || (s[0] == '_' && s[1] == '_'))) { *after = s + 2; return s; }
+        if (!strncmp(s, "||||", 4)) { const char *e = strstr(s + 4, "||||"); if (e) { *after = e + 4; return s; } }
+        if (lead_byte((uint8_t)*s)) s++;
+    }
+    *after = end;
+    return end;
+}
+
+static float diary_wide(uint32_t font, const char *s, const char *end) {
+    float w = 0;
+    while (s < end) {
+        const char *after, *p = next_picture(s, end, &after);
+        w += letters_wide(font, s, p) + (after > p ? PICTURE_WIDE : 0);
+        s = after;
+    }
+    return w;
+}
+
+int text_on_pictured(void) {
+    const uint32_t string = psp_mem_ptr(psp_cpu.r[5], 4) ? psp_read32(psp_cpu.r[5]) : 0;
+    const char *s = string && psp_mem_ptr(string, 8) ? guest_string(psp_read32(string)) : NULL;
+    char english[MAX_TEXT];
+    if (!s || !text_english() || !translate(s, english)) return 0;
+    letters_only(english, g_diary[g_diaries++ % DIARY_KEPT]);
+    const uint32_t n = (uint32_t)strlen(english) + 1, at = (psp_cpu.r[29] - 4096 - n) & ~15u;
+    char *to = psp_mem_ptr(at, n);
+    if (!to) return 0;
+    memcpy(to, english, n);
+    const uint32_t stack = psp_cpu.r[29];
+    psp_cpu.r[29] = at - 64;
+    call(STRING_PRINT, string, PERCENT_S, at, 0, 0);
+    psp_cpu.r[29] = stack;
+    return 0;
+}
+
 int text_on_measure(void) {
     if (g_own) return 0;
     const uint32_t box = psp_cpu.r[4];
@@ -375,6 +476,15 @@ int text_on_measure(void) {
         for (int i = 0; i < count; i++) if (lines[i].w > widest) widest = lines[i].w;
         const int w = (int)((float)widest * squeeze);
         psp_cpu.r[2] = (uint32_t)(w < most ? w : most);
+    } else if (*s && in_diary(s, 1)) {
+        float most = 0;                              /* it is several lines when the game looks where to break it */
+        for (const char *l = s, *end; ; l = end + 1) {
+            end = l + strcspn(l, "\n");
+            const float w = diary_wide(psp_read32(box + BOX_FONT), l, end);
+            if (w > most) most = w;
+            if (!*end) break;
+        }
+        psp_cpu.r[2] = (uint32_t)(most + 0.5f);
     } else {
         psp_cpu.r[2] = call(MEASURE, box, psp_cpu.r[5], 0, 0, 0);
     }
@@ -464,8 +574,15 @@ int text_on_upload(void) {
                     add_run(b, font, &lines[k], (float)(p->place == LEFT ? p->x : p->place == CENTRE ? (w - wide) / 2 : w - wide), p->y + k * tall, squeeze, p->place, p->colour, 1);
                 }
             } else {
+                const int diary = in_diary(p->text, 0);
                 count = break_lines(font, p->text, 1 << 20, lines);
-                for (int k = 0; k < count; k++) add_run(b, font, &lines[k], (float)p->x, p->y + k * tall, 1, LEFT, p->colour, 0);
+                for (int k = 0; k < count; k++) {
+                    if (!diary) { add_run(b, font, &lines[k], (float)p->x, p->y + k * tall, 1, LEFT, p->colour, 0); continue; }
+                    for (const char *from = lines[k].from, *after; from < lines[k].to; from = after) {
+                        const char *to = next_picture(from, lines[k].to, &after);
+                        add_run(b, font, &(line){ from, to, width_of(font, from, to) }, (float)p->x + diary_wide(font, lines[k].from, from), p->y + k * tall, 1, LEFT, p->colour, 1);
+                    }
+                }
             }
         }
     }

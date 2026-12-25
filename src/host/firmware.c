@@ -1,4 +1,6 @@
 #include "firmware.h"
+#include "../port/port.h"
+#include "caption.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/hle.h>
@@ -124,13 +126,22 @@ static void hle_RtcTickAddSeconds(void) {
     psp_ret(0);
 }
 
+/* Since 1970. */
+static int64_t days_from(int y, int m, int d) {
+    y -= m <= 2;
+    const int era = y / 400, of_era = y - era * 400, of_year = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    return (int64_t)era * 146097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719468;
+}
+
 /* (utc tick, local tick out) */
 static void hle_RtcUtcToLocal(void) {
     const uint64_t utc = read64(psp_arg(0));
     const time_t t = (time_t)((int64_t)(utc - EPOCH_TICKS) / 1000000);
     struct tm tm;
-    const long off = localtime_r(&t, &tm) ? tm.tm_gmtoff : 0;
-    write64(psp_arg(1), utc + (uint64_t)((int64_t)off * 1000000));
+    /* The same numbers, read as if they were of Greenwich. */
+    const int64_t days = localtime_r(&t, &tm) ? days_from(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday) : 0;
+    const int64_t off = days ? days * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec - (int64_t)t : 0;
+    write64(psp_arg(1), utc + (uint64_t)(off * 1000000));
     psp_ret(0);
 }
 
@@ -252,6 +263,7 @@ static void show_picture(uint32_t to, uint32_t from, uint32_t x, uint32_t y, uin
 /* (mpeg, from, part of the picture: x, y, w, h, pixels to a row, to) */
 static void hle_AvcCsc(void) {
     const uint32_t part = psp_arg(2);
+    caption_on_movie();
     show_picture(psp_arg(4), psp_arg(1), psp_read32(part), psp_read32(part + 4), psp_read32(part + 8),
                  psp_read32(part + 12), psp_arg(3), g_movie_format);
     psp_ret(0);
@@ -326,7 +338,7 @@ void firmware_register(void) {
     psp_hle_register(0xA1336091, "scePspNpDrm_user", "sceNpDrmSetLicenseeKey", ok);
     psp_hle_register(0x08D98894, "scePspNpDrm_user", "sceNpDrmEdataSetupKey", fail);
     psp_hle_register(0x219EF5CC, "scePspNpDrm_user", "sceNpDrmEdataGetDataSize", fail);
-    /* The wireless switch is off, so the game never gets as far as using these. */
+    /* The PSP's own network. The game does without it: see session.h. */
     psp_hle_register(0xD7763699, "sceWlanDrv", "sceWlanGetSwitchState", ok);
     psp_hle_register(0x0BF0A3AE, "sceNet", "sceNetGetLocalEtherAddr", fail);
     psp_hle_register(0x6F92741B, "sceNetAdhoc", "sceNetAdhocPdpCreate", fail);

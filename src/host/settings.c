@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "pace.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -10,7 +11,7 @@ const setting_kind SETTINGS[SET_COUNT] = {
     [SET_RESOLUTION]  = { "resolution", 0, 9 },
     [SET_SUPERSAMPLE] = { "supersample", 0, 2 },
     [SET_MSAA]        = { "msaa", 2, 4 },
-    [SET_FPS]         = { "fps", 1, 2 },
+    [SET_FPS]         = { "frame_rate", RATE_60, RATES },
     [SET_SMOOTH]      = { "smooth_motion", 1, 2 },
     [SET_VSYNC]       = { "vsync", 1, 2 },
     [SET_FILTER]      = { "texture_filter", 2, 3 },
@@ -20,8 +21,15 @@ const setting_kind SETTINGS[SET_COUNT] = {
     [SET_SHOW_FPS]    = { "show_fps", 0, 2 },
     [SET_ICONS]       = { "button_icons", 0, 5 },
     [SET_DISCORD]     = { "discord", 1, 2 },
+    [SET_SCORES]      = { "upload_scores", 0, 2 },
     [SET_LANGUAGE]    = { "language", 0, 2 },
     [SET_DUMP]        = { "dump_textures", 0, 2 },
+    [SET_UNLOCK]      = { "unlock_all", 0, 2 },
+    [SET_LYRICS]      = { "lyrics", 0, 3 },
+    [SET_SUBTITLES]   = { "subtitles", 1, 2 },
+    [SET_TOUCH]       = { "touch_buttons", 0, 3 },
+    [SET_TOUCH_SIZE]  = { "touch_size", 1, 3 },
+    [SET_TOUCH_ALPHA] = { "touch_opacity", 1, 3 },
 };
 
 #define LINES 256
@@ -29,7 +37,7 @@ typedef struct { char key[64], value[512]; } line;
 
 static atomic_int g_value[SET_COUNT];
 static atomic_uint g_changes;
-static int g_chosen[SET_COUNT];
+static int g_chosen[SET_COUNT], g_known[SET_COUNT];
 static char g_dir[1024], g_path[1100];
 static line g_line[LINES];
 static int g_lines;
@@ -72,7 +80,7 @@ void settings_start(const char *data_dir) {
     char text[640];
     snprintf(g_dir, sizeof g_dir, "%s", data_dir);
     snprintf(g_path, sizeof g_path, "%s/settings.ini", data_dir);
-    for (int i = 0; i < SET_COUNT; i++) g_chosen[i] = SETTINGS[i].first;
+    for (int i = 0; i < SET_COUNT; i++) { g_chosen[i] = SETTINGS[i].first; g_known[i] = 0; }
     FILE *f = fopen(g_path, "r");
     while (f && fgets(text, sizeof text, f)) {
         text[strcspn(text, "\r\n")] = 0;
@@ -80,7 +88,7 @@ void settings_start(const char *data_dir) {
         if (!eq) continue;
         *eq = 0;
         const setting s = named(text, strlen(text));
-        if (s < SET_COUNT) g_chosen[s] = within(s, atoi(eq + 1));
+        if (s < SET_COUNT) { g_chosen[s] = within(s, atoi(eq + 1)); g_known[s] = 1; }
         else keep(text, eq + 1);
     }
     if (f) fclose(f);
@@ -90,6 +98,7 @@ void settings_start(const char *data_dir) {
         const setting s = named(p, n);
         if (s < SET_COUNT && p[n] == '=') {
             atomic_store(&g_value[s], within(s, atoi(p + n + 1)));
+            g_known[s] = 1;
         } else fprintf(stderr, "settings: no setting \"%.*s\"\n", (int)n, p);
         p += strcspn(p, " ");
         p += strspn(p, " ");
@@ -106,6 +115,14 @@ void settings_set(setting which, int value) {
     g_chosen[which] = value;
     save();
     pthread_mutex_unlock(&g_lock);
+}
+
+int settings_known(setting which) { return g_known[which]; }
+
+void settings_first(setting which, int value) {
+    if (g_known[which]) return;
+    g_chosen[which] = within(which, value);
+    atomic_store(&g_value[which], g_chosen[which]);
 }
 
 unsigned settings_changes(void) { return atomic_load(&g_changes); }

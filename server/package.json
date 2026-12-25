@@ -1,0 +1,11 @@
+{
+    "name": "megpoid-scores",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "wrangler d1 migrations apply megpoid-scores --local && wrangler dev",
+        "deploy": "wrangler d1 migrations apply megpoid-scores --remote && wrangler deploy",
+        "test": "node test/test.mjs"
+    },
+    "devDependencies": { "wrangler": "^4.50.0" }
+}

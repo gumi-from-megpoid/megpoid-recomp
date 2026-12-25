@@ -1,0 +1,15 @@
+{
+    "name": "megpoid-scores",
+    "main": "src/worker.js",
+    "compatibility_date": "2026-01-01",
+    "d1_databases": [
+        // The id is what `npx wrangler d1 create megpoid-scores` prints. It is no secret.
+        { "binding": "DB", "database_name": "megpoid-scores", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    ],
+    // Requests a minute from one address, for reading and for writing. The ids only have to differ from those of your other Workers.
+    "ratelimits": [
+        { "name": "READS", "namespace_id": "3901", "simple": { "limit": 120, "period": 60 } },
+        { "name": "WRITES", "namespace_id": "3902", "simple": { "limit": 20, "period": 60 } }
+    ],
+    "observability": { "enabled": false }
+}

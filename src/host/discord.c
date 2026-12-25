@@ -1,8 +1,10 @@
 #include "discord.h"
+#include "discord_id.h"
 #include "settings.h"
 #include "song.h"
 #include "state.h"
 #include "text.h"
+#include "../port/port.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -11,24 +13,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
-#include <time.h>
 #include <unistd.h>
+#endif
 
-/* Discord listens at discord-ipc-0 to -9 in the folder for temporary files. A message is a kind, a length
+/* Discord listens at discord-ipc-0 to -9 in the folder for temporary files, on Windows among the pipes. A message is a kind, a length
  * and JSON: hello with the application's ID, and from then on commands and their answers. */
 enum { OP_HELLO, OP_FRAME, OP_CLOSE, OP_PING, OP_PONG };
 #define BETWEEN 5                 /* seconds: Discord takes five changes in twenty */
 #define RETRY   20
 
-/* The application Discord shows this as is the player's own: <data dir>/settings.ini, discord_client_id. */
-#ifndef MEGPOID_DISCORD_ID
-#define MEGPOID_DISCORD_ID ""
-#endif
-
+/* The ID is the one built in, unless the player has put another into settings.ini, as discord_client_id. */
 static atomic_int g_state;        /* for the settings menu */
 enum { NO_ID, OFF, SEARCHING, CONNECTED, REFUSED };
 static char g_id[32];
@@ -36,7 +38,7 @@ static time_t g_started;
 
 const char *discord_status(int english) {
     static const char *const SAY[][2] = {
-        { "IDが必要です（READMEを参照）。", "It needs an application ID first: see README.md." },
+        { "このビルドにはDiscordのIDがありません。", "This build has no Discord application ID." },
         { "", "" },
         { "Discordが見つかりません。", "Discord is not running." },
         { "接続中。", "Connected." },
@@ -45,31 +47,88 @@ const char *discord_status(int english) {
     return SAY[atomic_load(&g_state)][english != 0];
 }
 
-static int send_message(int s, uint32_t op, const char *json) {
+#ifdef _WIN32
+typedef HANDLE line;
+#define NO_LINE INVALID_HANDLE_VALUE
+static int put(line s, const void *d, size_t n) { DWORD k; return WriteFile(s, d, (DWORD)n, &k, NULL) ? (int)k : -1; }
+static int get(line s, void *d, size_t n) { DWORD k; return ReadFile(s, d, (DWORD)n, &k, NULL) ? (int)k : -1; }
+static int waits(line s) { DWORD k; return !PeekNamedPipe(s, NULL, 0, NULL, &k, NULL) || k > 0; }
+static void hang_up(line s) { CloseHandle(s); }
+static int own_id(void) { return (int)GetCurrentProcessId(); }
+static line reach(void) {
+    for (int i = 0; i < 10; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "\\\\.\\pipe\\discord-ipc-%d", i);
+        const line s = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (s != NO_LINE) return s;
+    }
+    return NO_LINE;
+}
+#else
+typedef int line;
+#define NO_LINE (-1)
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+static int put(line s, const void *d, size_t n) { ssize_t k; do k = send(s, d, n, MSG_NOSIGNAL); while (k < 0 && errno == EINTR); return (int)k; }
+static int get(line s, void *d, size_t n) { ssize_t k; do k = read(s, d, n); while (k < 0 && errno == EINTR); return (int)k; }
+static int waits(line s) {
+    fd_set in;
+    FD_ZERO(&in);
+    FD_SET(s, &in);
+    return select(s + 1, &in, NULL, NULL, &(struct timeval){ 0 }) > 0;
+}
+static void hang_up(line s) { close(s); }
+static int own_id(void) { return (int)getpid(); }
+static line reach(void) {
+    const char *set = getenv("MEGPOID_DISCORD_DIR"), *dirs[] = { set, getenv("XDG_RUNTIME_DIR"), getenv("TMPDIR"), "/tmp" };
+    for (size_t d = 0; d < sizeof dirs / sizeof *dirs; d++) {
+        if (!dirs[d] || (set && d)) continue;
+        for (int i = 0; i < 10; i++) {
+            struct sockaddr_un a = { .sun_family = AF_UNIX };
+            if (snprintf(a.sun_path, sizeof a.sun_path, "%s/discord-ipc-%d", dirs[d], i) >= (int)sizeof a.sun_path) continue;
+            const int s = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (s < 0) continue;
+            const struct timeval wait = { .tv_sec = 5 };
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
+#ifdef SO_NOSIGPIPE
+            const int one = 1;
+            setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+            if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) return s;
+            close(s);
+        }
+    }
+    return -1;
+}
+#endif
+
+static int send_message(line s, uint32_t op, const char *json) {
     uint8_t m[4096];
     const uint32_t n = (uint32_t)strlen(json);
     if (n > sizeof m - 8) return -1;
     for (int i = 0; i < 4; i++) { m[i] = (uint8_t)(op >> i * 8); m[4 + i] = (uint8_t)(n >> i * 8); }
     memcpy(m + 8, json, n);
     for (size_t at = 0; at < n + 8; ) {
-        const ssize_t k = write(s, m + at, n + 8 - at);
-        if (k <= 0) { if (k < 0 && errno == EINTR) continue; return -1; }
+        const int k = put(s, m + at, n + 8 - at);
+        if (k <= 0) return -1;
         at += (size_t)k;
     }
     return 0;
 }
 
-static int read_all(int s, void *to, size_t n) {
+static int read_all(line s, void *to, size_t n) {
     for (size_t at = 0; at < n; ) {
-        const ssize_t k = read(s, (uint8_t *)to + at, n - at);
-        if (k <= 0) { if (k < 0 && errno == EINTR) continue; return -1; }
+        const int k = get(s, (uint8_t *)to + at, n - at);
+        if (k <= 0) return -1;
         at += (size_t)k;
     }
     return 0;
 }
 
 /* The kind of the next message, -1 if there is none any more. What is too long is cut. */
-static int read_message(int s, char *json, size_t size) {
+static int read_message(line s, char *json, size_t size) {
     uint8_t h[8];
     if (read_all(s, h, 8)) return -1;
     uint32_t n = h[4] | (uint32_t)h[5] << 8 | (uint32_t)h[6] << 16 | (uint32_t)h[7] << 24;
@@ -83,29 +142,6 @@ static int read_message(int s, char *json, size_t size) {
         n -= k;
     }
     return (int)(h[0] | (uint32_t)h[1] << 8);
-}
-
-static int reach(void) {
-    const char *set = getenv("MEGPOID_DISCORD_DIR"), *dirs[] = { set, getenv("XDG_RUNTIME_DIR"), getenv("TMPDIR"), "/tmp" };
-    for (size_t d = 0; d < sizeof dirs / sizeof *dirs; d++) {
-        if (!dirs[d] || (set && d)) continue;
-        for (int i = 0; i < 10; i++) {
-            struct sockaddr_un a = { .sun_family = AF_UNIX };
-            if (snprintf(a.sun_path, sizeof a.sun_path, "%s/discord-ipc-%d", dirs[d], i) >= (int)sizeof a.sun_path) continue;
-            const int s = socket(AF_UNIX, SOCK_STREAM, 0);
-            if (s < 0) continue;
-            const struct timeval wait = { .tv_sec = 5 };
-            const int one = 1;
-            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
-            setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait);
-#ifdef SO_NOSIGPIPE
-            setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#endif
-            if (connect(s, (struct sockaddr *)&a, sizeof a) == 0) return s;
-            close(s);
-        }
-    }
-    return -1;
 }
 
 static void escape(char *to, size_t size, const char *s) {
@@ -152,15 +188,15 @@ static void describe(char *out, size_t size, int moving) {
 /* The start of a song's clock jumps by a second now and then, which is no change worth telling. */
 static void without_times(char *json) { char *t = strstr(json, ",\"timestamps\":{\"start\":"); if (t && strstr(json, "\"state\"")) memmove(t, strrchr(json, '}'), 2); }
 
-static void pause_for(int seconds) { nanosleep(&(struct timespec){ .tv_sec = seconds }, NULL); }
+static void pause_for(int seconds) { sleep_seconds(seconds); }
 
 static void *talk(void *arg) {
     (void)arg;
     for (;;) {
         if (!settings_get(SET_DISCORD)) { atomic_store(&g_state, OFF); pause_for(1); continue; }
         char json[2048], last[2048] = "";
-        const int s = reach();
-        if (s < 0) { atomic_store(&g_state, SEARCHING); for (int i = 0; i < RETRY && settings_get(SET_DISCORD); i++) pause_for(1); continue; }
+        const line s = reach();
+        if (s == NO_LINE) { atomic_store(&g_state, SEARCHING); for (int i = 0; i < RETRY && settings_get(SET_DISCORD); i++) pause_for(1); continue; }
         snprintf(json, sizeof json, "{\"v\":1,\"client_id\":\"%s\"}", g_id);
         int ok = send_message(s, OP_HELLO, json) == 0 && read_message(s, json, sizeof json) == OP_FRAME && strstr(json, "READY");
         atomic_store(&g_state, ok ? CONNECTED : REFUSED);
@@ -168,10 +204,7 @@ static void *talk(void *arg) {
         for (unsigned count = 1; ok; ) {
             /* What Discord has to say meanwhile. */
             for (;;) {
-                fd_set in;
-                FD_ZERO(&in);
-                FD_SET(s, &in);
-                if (select(s + 1, &in, NULL, NULL, &(struct timeval){ 0 }) <= 0) break;
+                if (!waits(s)) break;
                 const int op = read_message(s, json, sizeof json);
                 if (op < 0 || op == OP_CLOSE) { ok = 0; break; }
                 if (op == OP_PING && send_message(s, OP_PONG, json)) { ok = 0; break; }
@@ -185,14 +218,14 @@ static void *talk(void *arg) {
             snprintf(now, sizeof now, "%s", on ? full : "null");
             without_times(now);
             if (strcmp(now, last)) {
-                snprintf(message, sizeof message, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%d,\"activity\":%s},\"nonce\":\"%u\"}", (int)getpid(), on ? full : "null", count++);
+                snprintf(message, sizeof message, "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":%d,\"activity\":%s},\"nonce\":\"%u\"}", own_id(), on ? full : "null", count++);
                 if (send_message(s, OP_FRAME, message)) break;
                 snprintf(last, sizeof last, "%s", now);
             }
             if (!on) break;
             pause_for(BETWEEN);
         }
-        close(s);
+        hang_up(s);
         if (settings_get(SET_DISCORD)) pause_for(RETRY);
     }
     return NULL;

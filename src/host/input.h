@@ -5,13 +5,14 @@
 
 #include <stdint.h>
 
-/* The PSP's buttons, in the order the settings menu lists them, and the game's own menu. */
+/* The PSP's buttons, in the order the settings list them. */
 typedef enum {
     IN_UP, IN_DOWN, IN_LEFT, IN_RIGHT, IN_CIRCLE, IN_CROSS, IN_SQUARE, IN_TRIANGLE, IN_L, IN_R, IN_START, IN_SELECT,
-    IN_MENU, IN_COUNT
+    IN_COUNT
 } input_button;
 
-typedef enum { KIND_PLAYSTATION, KIND_XBOX, KIND_NINTENDO, KIND_KEYBOARD } input_kind_t;
+/* Of a touchscreen the rest knows nothing: its buttons are the PSP's own. */
+typedef enum { KIND_PLAYSTATION, KIND_XBOX, KIND_NINTENDO, KIND_KEYBOARD, KIND_TOUCH } input_kind_t;
 
 typedef enum { SIGN_TEXT, SIGN_UP, SIGN_DOWN, SIGN_LEFT, SIGN_RIGHT, SIGN_CIRCLE, SIGN_CROSS, SIGN_SQUARE, SIGN_TRIANGLE } input_symbol;
 /* What to draw for a button: a symbol, or a few letters. */
@@ -20,13 +21,16 @@ typedef struct { input_symbol symbol; char text[12]; } input_sign;
 union SDL_Event;
 
 void input_start(void);
-/* Whether the event was a press that opens or closes the settings menu. */
-int  input_event(const union SDL_Event *e);
+void input_event(const union SDL_Event *e);
 /* What is held, as SceCtrlData has it. */
 uint32_t input_held(uint8_t *stick_x, uint8_t *stick_y);
 /* For the settings menu, whatever the bindings: the pad and arrow keys, the lower and right button,
  * Enter and Escape, as IN_UP.. IN_CIRCLE (yes) and IN_CROSS (no) of SceCtrlData. */
 uint32_t input_held_plain(void);
+/* The same as input_held, of the controllers alone. */
+uint32_t input_held_pad(void);
+/* Escape is held, and is none of the PSP's buttons. */
+int  input_escape(void);
 /* A bit of SceCtrlData. */
 uint32_t input_bit(input_button b);
 /* The buttons held now are not seen until they are let go of. */
@@ -38,6 +42,10 @@ input_kind_t input_kind(void);
 input_sign input_sign_of(input_button b);
 /* Changes whenever an answer of those two may. Any thread. */
 unsigned input_changes(void);
+/* A finger is on the screen; whether that was used last; and what its buttons say. */
+void input_touched(void);
+int  input_touching(void);
+input_sign input_sign_touch(input_button b);
 /* The controller's own name, or "" with none. */
 const char *input_pad_name(void);
 input_kind_t input_pad_kind(void);

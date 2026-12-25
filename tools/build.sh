@@ -3,7 +3,7 @@
 #
 #   tools/build.sh <decrypted elf> [build dir]
 #
-# Needs a C compiler and SDL3 (brew install sdl3). CMake and Ninja are taken from PATH, or else
+# Needs a C compiler, SDL3 and FFmpeg (brew install sdl3 ffmpeg, or tools/deps.sh). CMake and Ninja are taken from PATH, or else
 # from a Python environment made once in build/venv. The generated C is derived from the game:
 # it stays in the build directory and must not be shared.
 set -eu
@@ -24,6 +24,7 @@ if ! command -v cmake >/dev/null || ! command -v ninja >/dev/null; then
     "$ROOT/build/venv/bin/pip" -q install cmake ninja
 fi
 
+[ -f "$ROOT/build/icons/icon.png" ] || python3 -I "$ROOT/tools/make_icons.py" "$ROOT/appicon.jpg" "$ROOT/build/icons"
 GEN=$OUT/generated
 mkdir -p "$GEN"
 cmake -S "$ROOT" -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release >"$OUT/configure.log"
@@ -34,4 +35,4 @@ python3 -I "$ROOT/tools/prepare_elf.py" "$ELF" "$OUT/prepared.elf"
 python3 -I "$ROOT/tools/fix_generated.py" "$OUT/prepared.elf" "$GEN"
 cmake -S "$ROOT" -B "$OUT" >"$OUT/configure.log"
 cmake --build "$OUT" --target megpoid
-echo "built $OUT/megpoid"
+echo "built $OUT/Megpoid the Music#.app"

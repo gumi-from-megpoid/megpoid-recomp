@@ -7,12 +7,12 @@ A line of english.tsv, for src/host/text.c, is <key> TAB <English>. The key is t
 Japanese, so that none of the game's text is needed here; "\\n" ends a line and '#' takes the next number
 of the Japanese. A leading "{26}" keeps the English within 26 pixels, for boxes that reach past the screen.
 
-A line of pictures.tsv, for src/host/art.m, is <key> TAB <bytes> TAB <colours> TAB <English>: the hash of a
+A line of pictures.tsv, for src/host/art.c, is <key> TAB <bytes> TAB <colours> TAB <English>: the hash of a
 picture's data, its length, "-" for the picture's own colour or rrggbb/rrggbb for letters and their
 outline, and what to write. "[left,right]" or "[left,right,top,bottom]" before a text confines it to that
 part of the picture.
 
-A line of art.tsv is <key> TAB <bytes> TAB <recipe>: see draw_recipe in src/host/art.m.
+A line of art.tsv is <key> TAB <bytes> TAB <recipe>: see draw_recipe in src/host/art.c.
 """
 import re
 import sys

@@ -1,17 +1,13 @@
 #include "archive.h"
 #include "bimv.h"
+#include "../port/port.h"
 
 #include <ctype.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __APPLE__
-#include <sys/clonefile.h>
-#include <copyfile.h>
-#endif
 
 /* An entry is a list: DIR or FILE, 0, the name's hash, the name, where its PKZIP header is, its size,
  * then the list of what is in it, or for a file its packed size and how it is packed. */
@@ -198,27 +194,11 @@ int archive_link(archive *a, const char *path, const char *other) {
 
 int archive_changed(const archive *a) { return a->adds != 0; }
 
-static int copy_file(const char *from, const char *to) {
-    unlink(to);
-#ifdef __APPLE__
-    if (clonefile(from, to, 0) == 0 || copyfile(from, to, NULL, COPYFILE_DATA) == 0) return chmod(to, 0644);
-    return -1;
-#else
-    FILE *in = fopen(from, "rb"), *out = fopen(to, "wb");
-    char part[65536];
-    size_t n;
-    int bad = !in || !out;
-    while (!bad && (n = fread(part, 1, sizeof part, in)) > 0) bad = fwrite(part, 1, n, out) != n;
-    if (in) fclose(in);
-    if (out && fclose(out)) bad = 1;
-    return bad ? -1 : 0;
-#endif
-}
-
 int archive_save(archive *a, const char *dir) {
     char path[1200];
     snprintf(path, sizeof path, "%s/%s.ZIP", dir, a->name);
-    if (copy_file(a->zip, path) != 0) return -1;
+    unlink(path);                     /* it may be a link to the original */
+    if (copy_file(a->zip, path) != 0 || chmod(path, 0644) != 0) return -1;
     FILE *f = fopen(path, "ab");
     if (!f) return -1;
     /* What is new goes behind the old, whose own table of contents nothing reads. */
@@ -241,7 +221,7 @@ int archive_save(archive *a, const char *dir) {
     size_t size;
     uint8_t *d = bimv_write(a->index, &size);
     snprintf(path, sizeof path, "%s/%s.IDX", dir, a->name);
-    unlink(path);                     /* it may be a link to the original */
+    unlink(path);
     f = fopen(path, "wb");
     bad = !f || fwrite(d, 1, size, f) != size;
     if (f && fclose(f)) bad = 1;

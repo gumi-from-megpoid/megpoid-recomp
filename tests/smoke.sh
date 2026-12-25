@@ -9,7 +9,7 @@ python3 "$ROOT/tests/make_smoke_elf.py" "$OUT/smoke.elf"
 "$ROOT/tools/build.sh" "$OUT/smoke.elf" "$OUT" >"$OUT/build.log" 2>&1 || { tail -40 "$OUT/build.log"; exit 1; }
 [ "${1:-}" = --window ] || export SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy
 rm -f "$OUT/data/last_frame.ppm"
-"$OUT/megpoid" "$OUT/smoke.elf" "$OUT" "$OUT/data" 3 2>"$OUT/run.log" || { cat "$OUT/run.log"; exit 1; }
+"$OUT/Megpoid the Music#.app/Contents/MacOS/Megpoid the Music#" "$OUT/smoke.elf" "$OUT" "$OUT/data" 3 2>"$OUT/run.log" || { cat "$OUT/run.log"; exit 1; }
 python3 - "$OUT" <<'P'
 import re, sys
 out = sys.argv[1]

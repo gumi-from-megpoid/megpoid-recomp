@@ -43,6 +43,7 @@ int text_on_print(void);      /* (text box, x, y, colour, string) */
 int text_on_measure(void);    /* (text box, string) */
 int text_on_clear(void);      /* (text box, transparent) */
 int text_on_destroy(void);    /* (text box) */
+int text_on_pictured(void);   /* (?, text with pictures in it, ...) */
 int text_on_upload(void);     /* (text box) */
 
 #endif

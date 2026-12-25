@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="unpacking">ゲームを展開しています（初回のみ）。</string>
+    <string name="no_room">空き容量が足りません。あと %1$d MB 必要です。</string>
+    <string name="failed">ゲームを展開できませんでした。\n%1$s</string>
+</resources>

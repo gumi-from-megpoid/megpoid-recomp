@@ -7,8 +7,7 @@
 #include <string.h>
 #define CHECK(x) do { if (!(x)) { printf("input: FAILED at line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
-static int menu;
-static void events(void) { SDL_Event e; SDL_UpdateJoysticks(); while (SDL_PollEvent(&e)) menu += input_event(&e); }
+static void events(void) { SDL_Event e; SDL_UpdateJoysticks(); while (SDL_PollEvent(&e)) input_event(&e); }
 static uint32_t held(void) { uint8_t x = 128, y = 128; return input_held(&x, &y); }
 static int says(input_button b, const char *text) { const input_sign s = input_sign_of(b); return s.symbol == SIGN_TEXT && !strcmp(s.text, text); }
 
@@ -30,7 +29,7 @@ static SDL_Joystick *plug(uint16_t vendor, uint16_t product) {
     return j;
 }
 static void push(SDL_Joystick *j, int b, bool down) { SDL_SetJoystickVirtualButton(j, b, down); events(); }
-static void key(SDL_Scancode c) { SDL_Event e = { .type = SDL_EVENT_KEY_DOWN }; e.key.scancode = c; menu += input_event(&e); }
+static void key(SDL_Scancode c) { SDL_Event e = { .type = SDL_EVENT_KEY_DOWN }; e.key.scancode = c; input_event(&e); }
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
@@ -55,7 +54,7 @@ int main(int argc, char **argv) {
     CHECK(input_kind() == KIND_NINTENDO && says(IN_CIRCLE, "A") && says(IN_CROSS, "B") && held() == input_bit(IN_CIRCLE));
     push(pro, SDL_GAMEPAD_BUTTON_EAST, false);
     key(SDL_SCANCODE_P);
-    CHECK(input_kind() == KIND_KEYBOARD && !menu);
+    CHECK(input_kind() == KIND_KEYBOARD);
 
     /* A key already in use swaps places with the old one. */
     input_capture(IN_CIRCLE, 0);
@@ -78,12 +77,10 @@ int main(int argc, char **argv) {
     /* Escape gives up on a controller's button. */
     input_capture(IN_R, 1);
     key(SDL_SCANCODE_ESCAPE);
-    CHECK(!input_capturing() && !menu);
-    key(SDL_SCANCODE_ESCAPE);
-    CHECK(menu == 1);
+    CHECK(!input_capturing() && input_kind() == KIND_KEYBOARD);
     push(xbox, SDL_GAMEPAD_BUTTON_RIGHT_STICK, true);
-    CHECK(menu == 2);
     push(xbox, SDL_GAMEPAD_BUTTON_RIGHT_STICK, false);
+    CHECK(input_kind() == KIND_XBOX && !held());
 
     /* As if started again. */
     settings_start(argv[1]);

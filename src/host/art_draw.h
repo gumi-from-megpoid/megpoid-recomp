@@ -4,15 +4,11 @@
 
 #include "input.h"
 
-#include <CoreText/CoreText.h>
+#include "../port/cg.h"
 
 typedef enum { ART_MEDIUM, ART_BOLD, ART_HEAVY } art_weight;
 
-/* w by h units of `k` pixels, over `px`: RGBA in this order, or BGRA; colours times their alpha. */
-CGContextRef art_canvas(uint32_t *px, int w, int h, double k, int bgra);
-CTFontRef art_font(art_weight weight, CGFloat size);                       /* to be released */
-/* The outlines of a line of text, its left end and baseline at the origin. To be released. */
-CGPathRef art_outline(CFStringRef s, CTFontRef font, CGFloat *width);
+CTFontRef art_font(art_weight weight, CGFloat size);                       /* for cg_font_release */
 /* 0xAABBGGRR. */
 void art_fill(CGContextRef c, CGPathRef p, uint32_t colour);
 /* The picture of a button on a device, within x0, y0, x1, y1. */

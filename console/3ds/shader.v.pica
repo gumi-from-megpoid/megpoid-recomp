@@ -1,0 +1,74 @@
+; The PSP's vertices as the PICA200 takes them: up to eight bones, then one matrix to the screen.
+.fvec clip[4]
+.fvec uv
+.fvec light
+.fvec bone[24]
+.constf ones(0.0, 1.0, 0.00784313725, 0.00392156863)
+.bool skinned
+.bool eight
+
+.in inpos v0
+.in intex v1
+.in incolor v2
+.in inw0 v3
+.in inw1 v4
+
+.out outpos position
+.out outtc0 texcoord0
+.out outclr color
+
+.proc main
+	mov r0.xyz, inpos
+	mov r0.w, ones.yyyy
+	ifu skinned
+		mov r1, ones.xxxx
+		mul r3, light.xxxx, inw0
+		dp4 r2.x, bone[0], r0
+		dp4 r2.y, bone[1], r0
+		dp4 r2.z, bone[2], r0
+		mad r1.xyz, r2.xyzz, r3.xxxx, r1.xyzz
+		dp4 r2.x, bone[3], r0
+		dp4 r2.y, bone[4], r0
+		dp4 r2.z, bone[5], r0
+		mad r1.xyz, r2.xyzz, r3.yyyy, r1.xyzz
+		dp4 r2.x, bone[6], r0
+		dp4 r2.y, bone[7], r0
+		dp4 r2.z, bone[8], r0
+		mad r1.xyz, r2.xyzz, r3.zzzz, r1.xyzz
+		dp4 r2.x, bone[9], r0
+		dp4 r2.y, bone[10], r0
+		dp4 r2.z, bone[11], r0
+		mad r1.xyz, r2.xyzz, r3.wwww, r1.xyzz
+		ifu eight
+			mul r3, light.xxxx, inw1
+			dp4 r2.x, bone[12], r0
+			dp4 r2.y, bone[13], r0
+			dp4 r2.z, bone[14], r0
+			mad r1.xyz, r2.xyzz, r3.xxxx, r1.xyzz
+			dp4 r2.x, bone[15], r0
+			dp4 r2.y, bone[16], r0
+			dp4 r2.z, bone[17], r0
+			mad r1.xyz, r2.xyzz, r3.yyyy, r1.xyzz
+			dp4 r2.x, bone[18], r0
+			dp4 r2.y, bone[19], r0
+			dp4 r2.z, bone[20], r0
+			mad r1.xyz, r2.xyzz, r3.zzzz, r1.xyzz
+			dp4 r2.x, bone[21], r0
+			dp4 r2.y, bone[22], r0
+			dp4 r2.z, bone[23], r0
+			mad r1.xyz, r2.xyzz, r3.wwww, r1.xyzz
+		.end
+		mov r0.xyz, r1.xyz
+		mov r0.w, ones.yyyy
+	.end
+	dp4 outpos.x, clip[0], r0
+	dp4 outpos.y, clip[1], r0
+	dp4 outpos.z, clip[2], r0
+	dp4 outpos.w, clip[3], r0
+	mov r1, ones.xxxy
+	mul r1.xy, uv.xyxy, intex.xyxy
+	add r1.xy, uv.zwzw, r1.xyxy
+	mov outtc0, r1
+	mul outclr, ones.wwww, incolor
+	end
+.end

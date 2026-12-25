@@ -2,7 +2,17 @@
 #ifndef MEGPOID_GENERATED_H
 #define MEGPOID_GENERATED_H
 
+#include "caption.h"
+#include "home.h"
 #include "mods.h"
+#include "list.h"
+#include "notes.h"
+#include "osk.h"
+#include "page.h"
+#include "save.h"
+#include "session.h"
+#include "stage.h"
+#include "unlock.h"
 #include "preempt.h"
 #include "state.h"
 #include "text.h"
@@ -13,7 +23,8 @@
 
 /* PSP_LOOP stands at every backward jump. */
 #define PSP_LOOP(a) do { if (__builtin_expect(preempt_due, 0)) preempt(); } while (0)
-#define psp_hle_call(nid) (preempt_calls++, psp_hle_call(nid))
+#define SAS_SET_VOICE 0x99944089u
+#define psp_hle_call(nid) (preempt_calls++, (nid) == SAS_SET_VOICE ? caption_on_voice() : 0, psp_hle_call(nid))
 
 /* A float that is whole already, as the bits of an integer: out of range gives the nearest. */
 static inline float fix_to_word(float v) {

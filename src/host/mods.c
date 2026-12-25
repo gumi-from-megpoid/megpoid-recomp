@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "song.h"
 #include "text.h"
+#include "../port/port.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/mem.h>
@@ -103,9 +104,15 @@ static void walk(const char *folder, const char *inside, on_file *f, void *to, i
 static void make_folders(const char *path) {
     char part[PATHS];
     snprintf(part, sizeof part, "%s", path);
-    for (char *p = part + 1; *p; p++) if (*p == '/') { *p = 0; mkdir(part, 0755); *p = '/'; }
-    mkdir(part, 0755);
+    for (char *p = part + 1; *p; p++) if (*p == '/') { *p = 0; make_dir(part); *p = '/'; }
+    make_dir(part);
 }
+
+#ifdef _WIN32
+#define LOOK_AT stat                 /* link_file makes no links to folders there */
+#else
+#define LOOK_AT lstat
+#endif
 
 /* Takes away a folder this module made; links are not followed. */
 static void remove_built(const char *path) {
@@ -115,23 +122,10 @@ static void remove_built(const char *path) {
         char sub[PATHS];
         struct stat s;
         snprintf(sub, sizeof sub, "%s/%s", path, names[i]);
-        if (lstat(sub, &s) == 0 && S_ISDIR(s.st_mode)) remove_built(sub); else unlink(sub);
+        if (LOOK_AT(sub, &s) == 0 && S_ISDIR(s.st_mode)) remove_built(sub); else unlink(sub);
     }
     free_list(names, n);
     rmdir(path);
-}
-
-static uint8_t *read_file(const char *path, size_t *size) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    const long n = ftell(f);
-    rewind(f);
-    uint8_t *d = n >= 0 ? malloc((size_t)n + 1) : NULL;
-    if (d && fread(d, 1, (size_t)n, f) != (size_t)n) { free(d); d = NULL; }
-    fclose(f);
-    if (d) { d[n] = 0; *size = (size_t)n; }
-    return d;
 }
 
 /* ---- pictures ------------------------------------------------------------------- */
@@ -219,7 +213,7 @@ void mods_dump(uint32_t data, uint32_t bytes, const uint32_t *px, int w, int h) 
     if (!at) return;
     snprintf(path, sizeof path, "%s/%016llx.png", g_dump, (unsigned long long)text_hash(at, bytes));
     if (access(path, F_OK) == 0) return;
-    mkdir(g_dump, 0755);
+    make_dir(g_dump);
     art_save(path, px, w, h);
 }
 
@@ -232,7 +226,7 @@ static int in_sound(const char *path) { return !strncasecmp(path, "SOUND/STREAM/
 static void put_file(void *to, const char *path, const char *inside) {
     const files_to *f = to;
     size_t n;
-    uint8_t *d = read_file(path, &n);
+    uint8_t *d = (uint8_t *)read_file(path, &n);
     if (!d || !archive_put(in_sound(inside) ? f->sound : f->data, inside, d, n)) fprintf(stderr, "mods: %s: cannot add %s\n", g_mod[f->mod].folder, inside);
     free(d);
 }
@@ -246,6 +240,17 @@ static void stamp_file(void *to, const char *path, const char *inside) {
     *h = text_hash(line, (uint32_t)(n < (int)sizeof line ? n : (int)sizeof line - 1));
 }
 
+/* SCENEDATA/S001/S001.MBITS is a song's notes, and S001_TABLE.MBITS its tempo. */
+static uint8_t g_other_notes[128];
+static void find_notes(void *to, const char *path, const char *inside) {
+    (void)to; (void)path;
+    const size_t n = strlen(inside);
+    if (strncasecmp(inside, "SCENEDATA/S", 11) || n < 6 || strcasecmp(inside + n - 6, ".MBITS") || strcasestr(inside, "_LYRICS")) return;
+    const int song = atoi(inside + 11);
+    if (song > 0 && song < (int)sizeof g_other_notes) g_other_notes[song] = 1;
+}
+int mods_changed_chart(int song) { return song > 0 && song < (int)sizeof g_other_notes && g_other_notes[song]; }
+
 static void count_file(void *to, const char *path, const char *inside) { (void)path; (void)inside; ++*(int *)to; }
 
 /* A folder that shows what is in another, but for some names. */
@@ -254,13 +259,13 @@ static void show_same(const char *from, const char *to, const char *const *but, 
     char **names = list_folder(from, &n);
     make_folders(to);
     for (int i = 0; i < n; i++) {
-        char a[PATHS], b[PATHS], real[4096];
+        char a[PATHS], b[PATHS];
         int skip = 0;
         for (int k = 0; k < buts; k++) skip |= !strcmp(names[i], but[k]);
         if (skip) continue;
         snprintf(a, sizeof a, "%s/%s", from, names[i]);
         snprintf(b, sizeof b, "%s/%s", to, names[i]);
-        if (realpath(a, real) && symlink(real, b) != 0) fprintf(stderr, "mods: cannot link %s\n", b);
+        if (link_file(a, b) != 0) fprintf(stderr, "mods: cannot link %s\n", b);
     }
     free_list(names, n);
 }
@@ -373,7 +378,7 @@ int mods_on_load(void) {
     char path[PATHS];
     size_t size = 0;
     kept_path(path);
-    uint8_t *kept = read_file(path, &size);
+    uint8_t *kept = (uint8_t *)read_file(path, &size);
     int changed = 0;
     /* How much of the memory is this saved game's: the block starts a few hundred bytes into it. */
     const uint32_t room = SAVE_SIZE - 1024;
@@ -467,7 +472,7 @@ const char *mods_start(const char *disc) {
     snprintf(g_folder, sizeof g_folder, "%s/mods", settings_data_dir());
     snprintf(g_dump, sizeof g_dump, "%s/textures", settings_data_dir());
     snprintf(g_built, sizeof g_built, "%s/cache/mods", settings_data_dir());
-    mkdir(g_folder, 0755);
+    make_dir(g_folder);
     char **names = list_folder(g_folder, &n);
     for (int i = 0; i < n && g_count < MODS; i++) {
         snprintf(path, sizeof path, "%s/%s", g_folder, names[i]);
@@ -489,6 +494,8 @@ const char *mods_start(const char *disc) {
         wanted = 1;
         snprintf(path, sizeof path, "%s/%s", g_folder, g_mod[i].folder);
         walk(path, path, stamp_file, &now, 0);
+        snprintf(path, sizeof path, "%s/%s/files", g_folder, g_mod[i].folder);
+        walk(path, "", find_notes, NULL, 0);
     }
     const char *use = disc;
     if (wanted && data && sound) {

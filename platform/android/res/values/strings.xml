@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Megpoid the Music#</string>
+    <string name="unpacking">Unpacking the game. This happens only once.</string>
+    <string name="no_room">There is not enough room on this device: %1$d MB more are needed.</string>
+    <string name="failed">The game could not be unpacked:\n%1$s</string>
+</resources>

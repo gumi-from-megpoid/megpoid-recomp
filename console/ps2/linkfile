@@ -1,0 +1,104 @@
+/* ps2sdk's own, with the game in it. */
+ENTRY(__start);
+
+PHDRS {
+  text PT_LOAD;
+  game PT_LOAD;
+}
+
+SECTIONS {
+	.text 0x00100000: {
+		_ftext = . ;
+		*(.text)
+		*(.text.*)
+		*(.gametext)
+		. = ALIGN(16);
+		*(.vutext)
+		*(.gnu.linkonce.t*)
+		KEEP(*(.init))
+		KEEP(*(.fini))
+		QUAD(0)
+	} :text
+
+	PROVIDE(_etext = .);
+	PROVIDE(etext = .);
+
+	/* Global/static constructors and deconstructors. */
+	.ctors ALIGN(16): {
+		KEEP(*crtbegin*.o(.ctors))
+		KEEP(*(EXCLUDE_FILE(*crtend*.o) .ctors))
+		KEEP(*(SORT(.ctors.*)))
+		KEEP(*(.ctors))
+	}
+	.dtors ALIGN(16): {
+		KEEP(*crtbegin*.o(.dtors))
+		KEEP(*(EXCLUDE_FILE(*crtend*.o) .dtors))
+		KEEP(*(SORT(.dtors.*)))
+		KEEP(*(.dtors))
+	}
+
+	.reginfo : { *(.reginfo) }
+
+	.data ALIGN(128): {
+		_fdata = . ;
+		*(.data)
+		*(.data.*)
+		*(.gnu.linkonce.d*)
+		SORT(CONSTRUCTORS)
+	}
+
+	/* Static data.  */
+	.rodata ALIGN(128): {
+		*(.rodata)
+		*(.rodata.*)
+		*(.gnu.linkonce.r*)
+	}
+
+	.rdata ALIGN(128): { *(.rdata) }
+	.gcc_except_table ALIGN(128): { *(.gcc_except_table) }
+
+	_gp = ALIGN(128) + 0x7ff0;
+	.lit4 ALIGN(128): { *(.lit4) }
+	.lit8 ALIGN(128): { *(.lit8) }
+
+	.sdata ALIGN(128): {
+		*(.sdata)
+		*(.sdata.*)
+		*(.gnu.linkonce.s*)
+	}
+
+	_edata = .;
+	PROVIDE(edata = .);
+
+	/* Uninitialized data.  */
+	.sbss ALIGN(128) : {
+		_fbss = . ;
+		*(.sbss)
+		*(.sbss.*)
+		*(.gnu.linkonce.sb*)
+		*(.scommon)
+	}
+
+	.bss ALIGN(128) : {
+		*(.bss)
+		*(.bss.*)
+		*(.gnu.linkonce.b*)
+		*(COMMON)
+	}
+	.stack (NOLOAD) : ALIGN(128) { main_stack = .; . += 0x10000; }
+	_end_bss = .;
+
+	_end = . ;
+	PROVIDE(end = .);
+
+	/* The game's data, where its program has it: see console/to_ee.py. It ends at the end of memory, and C's heap is
+	   what is left before it. The console's loader puts a part of a program only where the address divides by 16. */
+	.gamedata 0x00A3F900 : { . = . + 0x28; KEEP(*(.gamedata)) } :game
+
+	.spad 0x70000000 (NOLOAD) : { *(.spad) }
+	/DISCARD/ : { *(.vudata) *(.vubss) *(.DVP*) }
+
+	_heap_size = 0x00A3F900 - _end;
+	_stack = main_stack;
+	_stack_size = 0x10000;
+}

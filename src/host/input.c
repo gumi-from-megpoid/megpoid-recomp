@@ -1,5 +1,6 @@
 #include "input.h"
 #include "settings.h"
+#include "../port/port.h"
 
 #include <SDL3/SDL.h>
 #include <pthread.h>
@@ -13,28 +14,32 @@
 #define TRIGGER_HELD 12000
 #define TRIGGER 100          /* a trigger as if it were a button: this and its axis */
 
-static const uint32_t PSP[IN_COUNT] = { 0x10, 0x40, 0x80, 0x20, 0x2000, 0x4000, 0x8000, 0x1000, 0x100, 0x200, 0x8, 0x1, 0 };
-static const char *const NAME[IN_COUNT] = { "up", "down", "left", "right", "circle", "cross", "square", "triangle", "l", "r", "start", "select", "menu" };
+static const uint32_t PSP[IN_COUNT] = { 0x10, 0x40, 0x80, 0x20, 0x2000, 0x4000, 0x8000, 0x1000, 0x100, 0x200, 0x8, 0x1 };
+static const char *const NAME[IN_COUNT] = { "up", "down", "left", "right", "circle", "cross", "square", "triangle", "l", "r", "start", "select" };
 
 static const int FIRST[2][IN_COUNT] = {
     { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_X, SDL_SCANCODE_Z, SDL_SCANCODE_A, SDL_SCANCODE_S,
-      SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_ESCAPE },
+      SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_RETURN, SDL_SCANCODE_BACKSPACE },
     /* By position, as on the PSP: its Circle is the right button of any controller. */
     { SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
       SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
-      SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK,
-      SDL_GAMEPAD_BUTTON_RIGHT_STICK },
+      SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK },
 };
 
 static int g_bind[2][IN_COUNT];
 static SDL_Gamepad *g_pad[PADS];
 static SDL_Gamepad *g_last;              /* the one used last */
-static atomic_int g_device = KIND_KEYBOARD;
+#ifdef PORT_PHONE
+#define ALONE KIND_TOUCH         /* what there is without a controller */
+#else
+#define ALONE KIND_KEYBOARD
+#endif
+static atomic_int g_device = ALONE;
 static atomic_uint g_changes;
 static int g_capture = -1, g_capture_pad;
 static uint32_t g_swallow;               /* buttons that must be let go of before the game sees them */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static input_sign g_sign[4][IN_COUNT];   /* by kind */
+static input_sign g_sign[5][IN_COUNT];   /* by kind */
 
 /* ---- names ---------------------------------------------------------------- */
 
@@ -80,7 +85,14 @@ static input_sign key_sign(int code) {
     static const struct { int code; const char *name; } SHORT[] = {
         { SDL_SCANCODE_RETURN, "Enter" }, { SDL_SCANCODE_BACKSPACE, "Bksp" }, { SDL_SCANCODE_ESCAPE, "Esc" }, { SDL_SCANCODE_SPACE, "Space" },
         { SDL_SCANCODE_LSHIFT, "LShift" }, { SDL_SCANCODE_RSHIFT, "RShift" }, { SDL_SCANCODE_LCTRL, "LCtrl" }, { SDL_SCANCODE_RCTRL, "RCtrl" },
+
+#ifdef __APPLE__
         { SDL_SCANCODE_LALT, "LOpt" }, { SDL_SCANCODE_RALT, "ROpt" }, { SDL_SCANCODE_LGUI, "LCmd" }, { SDL_SCANCODE_RGUI, "RCmd" },
+#elif defined(_WIN32)
+        { SDL_SCANCODE_LALT, "LAlt" }, { SDL_SCANCODE_RALT, "RAlt" }, { SDL_SCANCODE_LGUI, "LWin" }, { SDL_SCANCODE_RGUI, "RWin" },
+#else
+        { SDL_SCANCODE_LALT, "LAlt" }, { SDL_SCANCODE_RALT, "RAlt" }, { SDL_SCANCODE_LGUI, "LSuper" }, { SDL_SCANCODE_RGUI, "RSuper" },
+#endif
         { SDL_SCANCODE_CAPSLOCK, "Caps" }, { SDL_SCANCODE_DELETE, "Del" }, { SDL_SCANCODE_PAGEUP, "PgUp" }, { SDL_SCANCODE_PAGEDOWN, "PgDn" } };
     if (code <= 0) return text_sign("-");
     switch (code) {
@@ -95,12 +107,19 @@ static input_sign key_sign(int code) {
     return text_sign(*name ? name : SDL_GetScancodeName((SDL_Scancode)code));
 }
 
+input_sign input_sign_touch(input_button b) {
+    static const input_symbol SHAPE[8] = { SIGN_UP, SIGN_DOWN, SIGN_LEFT, SIGN_RIGHT, SIGN_CIRCLE, SIGN_CROSS, SIGN_SQUARE, SIGN_TRIANGLE };
+    static const char *const TEXT[] = { "L", "R", "START", "SELECT" };
+    return b <= IN_TRIANGLE ? (input_sign){ SHAPE[b], "" } : text_sign(TEXT[b - IN_L]);
+}
+
 /* The names are asked for from other threads, SDL is not. */
 static void rename_all(void) {
     pthread_mutex_lock(&g_lock);
     for (int b = 0; b < IN_COUNT; b++) {
         for (int k = 0; k < 3; k++) g_sign[k][b] = pad_sign(g_bind[1][b], (input_kind_t)k);
         g_sign[KIND_KEYBOARD][b] = key_sign(g_bind[0][b]);
+        g_sign[KIND_TOUCH][b] = input_sign_touch((input_button)b);
     }
     pthread_mutex_unlock(&g_lock);
     atomic_fetch_add(&g_changes, 1);
@@ -108,11 +127,12 @@ static void rename_all(void) {
 
 input_kind_t input_kind(void) {
     const int chosen = settings_get(SET_ICONS);
-    return chosen ? (input_kind_t)(chosen - 1) : (input_kind_t)atomic_load(&g_device);
+    const input_kind_t used = (input_kind_t)atomic_load(&g_device);
+    return chosen ? (input_kind_t)(chosen - 1) : used == KIND_TOUCH ? KIND_PLAYSTATION : used;
 }
 
 input_sign input_sign_of(input_button b) {
-    const input_kind_t k = input_kind();
+    const input_kind_t k = !settings_get(SET_ICONS) && input_touching() ? KIND_TOUCH : input_kind();
     pthread_mutex_lock(&g_lock);
     const input_sign s = g_sign[k][b];
     pthread_mutex_unlock(&g_lock);
@@ -153,8 +173,11 @@ void input_start(void) {
             for (int b = 0; b < IN_COUNT; b++) if (!strcmp(NAME[b], p) && v >= -1 && v < most) g_bind[pad][b] = v;
         }
     }
+#ifdef PORT_PHONE      /* until a controller is used */
+    atomic_store(&g_device, KIND_TOUCH);
+#endif
     const char *kind = getenv("MEGPOID_DEVICE");        /* for tests: which device seems to be in use */
-    if (kind) atomic_store(&g_device, atoi(kind) & 3);
+    if (kind) atomic_store(&g_device, SDL_clamp(atoi(kind), 0, KIND_TOUCH));
     rename_all();
 }
 
@@ -186,25 +209,24 @@ void input_reset(void) {
 
 static void use(input_kind_t kind) { if (atomic_exchange(&g_device, (int)kind) != (int)kind) atomic_fetch_add(&g_changes, 1); }
 
+void input_touched(void) { use(KIND_TOUCH); }
+int  input_touching(void) { return atomic_load(&g_device) == KIND_TOUCH; }
+
 static SDL_Gamepad *pad_of(SDL_JoystickID id) {
     for (int i = 0; i < PADS; i++) if (g_pad[i] && SDL_GetGamepadID(g_pad[i]) == id) return g_pad[i];
     return NULL;
 }
 
 /* A button of a controller, triggers among them, was pressed. */
-static int pressed(SDL_JoystickID id, int code) {
+static void pressed(SDL_JoystickID id, int code) {
     SDL_Gamepad *pad = pad_of(id);
-    if (!pad) return 0;
+    if (!pad) return;
     if (pad != g_last) { g_last = pad; atomic_fetch_add(&g_changes, 1); }
     use(kind_of(pad));
-    if (g_capture >= 0) {
-        if (g_capture_pad) { bind(1, code); g_swallow = ~0u; }
-        return 0;
-    }
-    return code == g_bind[1][IN_MENU];
+    if (g_capture >= 0 && g_capture_pad) { bind(1, code); g_swallow = ~0u; }
 }
 
-int input_event(const SDL_Event *e) {
+void input_event(const SDL_Event *e) {
     static uint8_t pulled[PADS][2];
     switch (e->type) {
     case SDL_EVENT_GAMEPAD_ADDED:
@@ -214,7 +236,7 @@ int input_event(const SDL_Event *e) {
                 use(kind_of(g_last));
                 fprintf(stderr, "input: %s\n", input_pad_name());
             }
-        return 0;
+        return;
     case SDL_EVENT_GAMEPAD_REMOVED:
         for (int i = 0; i < PADS; i++)
             if (g_pad[i] && SDL_GetGamepadID(g_pad[i]) == e->gdevice.which) {
@@ -223,38 +245,49 @@ int input_event(const SDL_Event *e) {
                 g_pad[i] = NULL;
             }
         for (int i = 0; i < PADS && !g_last; i++) g_last = g_pad[i];
-        use(g_last ? kind_of(g_last) : KIND_KEYBOARD);
-        return 0;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: return pressed(e->gbutton.which, e->gbutton.button);
+        use(g_last ? kind_of(g_last) : ALONE);
+        return;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: pressed(e->gbutton.which, e->gbutton.button); return;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         const int side = e->gaxis.axis - SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
-        if (side < 0 || side > 1) return 0;
+        if (side < 0 || side > 1) return;
         for (int i = 0; i < PADS; i++) {
             if (!g_pad[i] || SDL_GetGamepadID(g_pad[i]) != e->gaxis.which) continue;
             const uint8_t was = pulled[i][side];
             pulled[i][side] = e->gaxis.value > (was ? TRIGGER_HELD / 2 : TRIGGER_HELD);
-            if (pulled[i][side] && !was) return pressed(e->gaxis.which, TRIGGER + e->gaxis.axis);
+            if (pulled[i][side] && !was) pressed(e->gaxis.which, TRIGGER + e->gaxis.axis);
         }
-        return 0;
+        return;
     }
-    case SDL_EVENT_KEYMAP_CHANGED: rename_all(); return 0;
+    case SDL_EVENT_KEYMAP_CHANGED: rename_all(); return;
     case SDL_EVENT_KEY_DOWN:
-        if (e->key.repeat || e->key.mod & SDL_KMOD_GUI) return 0;
+        if (e->key.repeat || e->key.mod & SDL_KMOD_GUI) return;
+        if (e->key.scancode == SDL_SCANCODE_AC_BACK || e->key.scancode == SDL_SCANCODE_VOLUMEUP || e->key.scancode == SDL_SCANCODE_VOLUMEDOWN) return;     /* a phone's */
         /* F2 and F11 do the same in every layout. */
-        if (e->key.scancode == SDL_SCANCODE_F2 || e->key.scancode == SDL_SCANCODE_F11) return 0;
+        if (e->key.scancode == SDL_SCANCODE_F2 || e->key.scancode == SDL_SCANCODE_F11) return;
         use(KIND_KEYBOARD);
         if (g_capture >= 0) {
             if (!g_capture_pad) { bind(0, e->key.scancode); g_swallow = ~0u; }
             else if (e->key.scancode == SDL_SCANCODE_ESCAPE) { g_capture = -1; g_swallow = ~0u; }
-            return 0;
         }
-        return (int)e->key.scancode == g_bind[0][IN_MENU];
-    default: return 0;
+        return;
+    default: return;
     }
 }
 
-uint32_t input_held(uint8_t *stick_x, uint8_t *stick_y) {
+uint32_t input_held_pad(void) {
     uint32_t held = 0;
+    for (int i = 0; i < PADS; i++)
+        for (int b = 0; g_pad[i] && b < IN_COUNT; b++) {
+            const int code = g_bind[1][b];
+            if (code >= TRIGGER ? SDL_GetGamepadAxis(g_pad[i], (SDL_GamepadAxis)(code - TRIGGER)) > TRIGGER_HELD
+                                : code >= 0 && SDL_GetGamepadButton(g_pad[i], (SDL_GamepadButton)code)) held |= PSP[b];
+        }
+    return held;
+}
+
+uint32_t input_held(uint8_t *stick_x, uint8_t *stick_y) {
+    uint32_t held = input_held_pad();
     if (!(SDL_GetModState() & SDL_KMOD_GUI)) {          /* those are shortcuts */
         int keys = 0;
         const bool *down = SDL_GetKeyboardState(&keys);
@@ -263,11 +296,6 @@ uint32_t input_held(uint8_t *stick_x, uint8_t *stick_y) {
     int64_t furthest = (int64_t)STICK_DEADZONE * STICK_DEADZONE;
     for (int i = 0; i < PADS; i++) {
         if (!g_pad[i]) continue;
-        for (int b = 0; b < IN_COUNT; b++) {
-            const int code = g_bind[1][b];
-            if (code >= TRIGGER ? SDL_GetGamepadAxis(g_pad[i], (SDL_GamepadAxis)(code - TRIGGER)) > TRIGGER_HELD
-                                : code >= 0 && SDL_GetGamepadButton(g_pad[i], (SDL_GamepadButton)code)) held |= PSP[b];
-        }
         const int x = SDL_GetGamepadAxis(g_pad[i], SDL_GAMEPAD_AXIS_LEFTX), y = SDL_GetGamepadAxis(g_pad[i], SDL_GAMEPAD_AXIS_LEFTY);
         const int64_t far = (int64_t)x * x + (int64_t)y * y;
         if (far > furthest) {
@@ -281,6 +309,11 @@ uint32_t input_held(uint8_t *stick_x, uint8_t *stick_y) {
 }
 
 uint32_t input_bit(input_button b) { return PSP[b]; }
+
+int input_escape(void) {
+    for (int b = 0; b < IN_COUNT; b++) if (g_bind[0][b] == SDL_SCANCODE_ESCAPE) return 0;
+    return SDL_GetKeyboardState(NULL)[SDL_SCANCODE_ESCAPE];
+}
 
 void input_let_go(void) { g_swallow = ~0u; }
 

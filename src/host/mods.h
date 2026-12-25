@@ -17,6 +17,8 @@ void mods_enable(int i, int on);
 /* Whether a mod with files or songs was switched since the game started: they need a restart. */
 int  mods_need_restart(void);
 const char *mods_folder(void);
+/* Whether a mod has put other notes in one of the game's own songs: its scores are not to be compared then. */
+int  mods_changed_chart(int song);
 
 /* From any thread: the picture file in place of the texture at `data`, for the caller to free, or NULL. */
 char *mods_texture(uint32_t data, uint32_t bytes);

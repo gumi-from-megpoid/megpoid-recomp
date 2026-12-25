@@ -1,0 +1,35 @@
+What is in this program that others made
+
+There is nothing of the game "Megpoid the Music#" in it. The program makes what it needs of the disc image you choose, on
+your own computer. What it makes comes from the game, so do not give it to anybody.
+
+In every version
+  psprecomp           MIT                       psprecomp.txt
+  SDL 3               zlib                      SDL.txt
+  FFmpeg 9.1          LGPL 2.1 or later         LGPL-2.1.txt    https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz (unchanged;
+                      how it is configured is in tools/deps.sh of this program's sources)
+  M PLUS Rounded 1c   SIL Open Font License     OFL.txt
+  PlutoVG             MIT                       PlutoVG.txt     (not in the versions for the Mac, iPhone and iPad)
+
+In the versions for computers, in the folder "kit": what makes the game's code for your computer, the 3DS and the PS2
+  Zig 0.17.1, with LLVM, Clang and LLD
+                      MIT; Apache 2.0 with LLVM exceptions      Zig.txt, LLVM.txt      https://ziglang.org/download/
+  Python 3.13.18      PSF License and others    Python.txt      https://github.com/astral-sh/python-build-standalone
+  For the 3DS, all of it from devkitPro (https://github.com/devkitPro):
+    libctru, citro3d  zlib                      zlib.txt
+    newlib            BSD and others            newlib.txt      https://sourceware.org/newlib/
+    3dsx.ld           Mozilla Public License 2  https://mozilla.org/MPL/2.0/
+    libgcc            GPL 3 with the GCC Runtime Library Exception
+  For the PS2, all of it from ps2dev 2.0.0 (https://github.com/ps2dev/ps2dev, where its sources are named):
+    PS2SDK            Academic Free License 2   PS2SDK.txt      https://github.com/ps2dev/ps2sdk
+    newlib            BSD and others            newlib.txt
+    libgcc            GPL 3 with the GCC Runtime Library Exception
+    as, ld (GNU Binutils 2.45.1), cc1 (GCC 15.2.0)      GPL 3   GPL-3.txt, GCC-RUNTIME-EXCEPTION.txt
+                      https://github.com/ps2dev/binutils-gdb   https://github.com/ps2dev/gcc
+    GMP, MPFR, MPC    LGPL 3                    LGPL-3.txt      https://gmplib.org   https://www.mpfr.org   https://www.multiprecision.org
+    isl               MIT                       https://libisl.sourceforge.io
+    Zstandard         BSD                       https://github.com/facebook/zstd
+    libiconv          LGPL 2.1                  https://www.gnu.org/software/libiconv/       (Windows)
+    winpthreads       MIT and BSD               https://www.mingw-w64.org                    (Windows)
+
+These libraries lie beside the tools as files of their own and can be replaced by other builds of them.

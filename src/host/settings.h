@@ -9,7 +9,7 @@ typedef enum {
     SET_RESOLUTION,    /* 0 as sharp as the window, else a multiple of 480x272 */
     SET_SUPERSAMPLE,   /* 0 off, 1 twice the resolution each way */
     SET_MSAA,          /* 0 off, 1 2x, 2 4x, 3 8x */
-    SET_FPS,           /* 0 the game's 60, 1 the display's */
+    SET_FPS,           /* pictures a second: see pace.h */
     SET_SMOOTH,        /* draw frames between the game's own */
     SET_VSYNC,
     SET_FILTER,        /* 3D textures: 0 as on the PSP, 1 smooth, 2 also sharp at an angle */
@@ -19,8 +19,15 @@ typedef enum {
     SET_SHOW_FPS,
     SET_ICONS,         /* button pictures: 0 follow the controller, then input.h's kinds + 1 */
     SET_DISCORD,
-    SET_LANGUAGE,      /* 0 Japanese, 1 English */
+    SET_SCORES,        /* the best scores go to the online ranking */
+    SET_LANGUAGE,      /* 0 Japanese, 1 English: the first time, what the system speaks */
     SET_DUMP,          /* save the game's textures as pictures, for those who make mods */
+    SET_UNLOCK,        /* everything in the game is open, but not in the saved game */
+    SET_LYRICS,        /* the words of a song: 0 as written, 1 in Latin letters, 2 English */
+    SET_SUBTITLES,     /* what GUMI says, at the foot of the window */
+    SET_TOUCH,         /* buttons on the screen: 0 when it is touched, 1 always, 2 never */
+    SET_TOUCH_SIZE,    /* 0 small, 1 medium, 2 large */
+    SET_TOUCH_ALPHA,   /* 0 faint, 1 medium, 2 strong */
     SET_COUNT
 } setting;
 
@@ -35,6 +42,9 @@ extern const setting_kind SETTINGS[SET_COUNT];
 void settings_start(const char *data_dir);
 int  settings_get(setting which);
 void settings_set(setting which, int value);     /* saves */
+/* Whether the file had it already; and what it is to be if not, which counts as chosen from here on. */
+int  settings_known(setting which);
+void settings_first(setting which, int value);
 /* Counts every change, so that others can notice one. */
 unsigned settings_changes(void);
 

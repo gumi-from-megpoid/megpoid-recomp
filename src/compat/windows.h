@@ -1,29 +1,54 @@
-/* Not Windows: the calls psprecomp's movie player (src/hle/mpeg.c) finds FFmpeg with, over
- * dlopen. "avcodec-62.dll" is asked for by its Windows name and version; the version that counts
- * is that of the headers it is compiled with, which come from the same place as the library. */
+/* Not Windows, not even there: the calls psprecomp's movie player (src/hle/mpeg.c) finds FFmpeg with. FFmpeg is
+ * linked into the program, so what is asked for by name is looked up in a list here. */
 #ifndef MEGPOID_COMPAT_WINDOWS_H
 #define MEGPOID_COMPAT_WINDOWS_H
 
-#include <dlfcn.h>
-#include <stdio.h>
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
+#include <libswresample/swresample.h>
 #include <string.h>
 
-typedef void *HMODULE;
-typedef void *FARPROC;
+typedef const char *HMODULE;
+typedef void (*FARPROC)(void);
 
-static inline HMODULE LoadLibraryA(const char *dll) {
-    char path[1024];
-#ifdef __APPLE__
-    snprintf(path, sizeof path, "%s/lib%.*s.dylib", MEGPOID_FFMPEG_LIB_DIR, (int)strcspn(dll, "-"), dll);
-#else
-    snprintf(path, sizeof path, "%s/lib%.*s.so", MEGPOID_FFMPEG_LIB_DIR, (int)strcspn(dll, "-"), dll);
-#endif
-    HMODULE h = dlopen(path, RTLD_NOW);
-    if (!h) fprintf(stderr, "ffmpeg: %s\n", dlerror());
-    return h;
+static inline HMODULE LoadLibraryA(const char *dll) { return dll; }
+static inline HMODULE GetModuleHandleA(const char *dll) { return dll; }
+static inline FARPROC GetProcAddress(HMODULE h, const char *name) {
+#define MEGPOID_FF(f) { #f, (FARPROC)f },
+    static const struct { const char *name; FARPROC f; } ALL[] = {
+        MEGPOID_FF(av_channel_layout_default)
+        MEGPOID_FF(av_find_best_stream)
+        MEGPOID_FF(av_frame_alloc)
+        MEGPOID_FF(av_frame_free)
+        MEGPOID_FF(av_packet_alloc)
+        MEGPOID_FF(av_packet_free)
+        MEGPOID_FF(av_packet_unref)
+        MEGPOID_FF(av_parser_close)
+        MEGPOID_FF(av_parser_init)
+        MEGPOID_FF(av_parser_parse2)
+        MEGPOID_FF(av_read_frame)
+        MEGPOID_FF(av_seek_frame)
+        MEGPOID_FF(avcodec_alloc_context3)
+        MEGPOID_FF(avcodec_find_decoder)
+        MEGPOID_FF(avcodec_flush_buffers)
+        MEGPOID_FF(avcodec_free_context)
+        MEGPOID_FF(avcodec_open2)
+        MEGPOID_FF(avcodec_parameters_to_context)
+        MEGPOID_FF(avcodec_receive_frame)
+        MEGPOID_FF(avcodec_send_packet)
+        MEGPOID_FF(avformat_close_input)
+        MEGPOID_FF(avformat_find_stream_info)
+        MEGPOID_FF(avformat_open_input)
+        MEGPOID_FF(swr_alloc_set_opts2)
+        MEGPOID_FF(swr_convert)
+        MEGPOID_FF(swr_free)
+        MEGPOID_FF(swr_init)
+    };
+    (void)h;
+    for (size_t i = 0; i < sizeof ALL / sizeof *ALL; i++) if (!strcmp(ALL[i].name, name)) return ALL[i].f;
+    return NULL;
 }
-static inline HMODULE GetModuleHandleA(const char *dll) { return LoadLibraryA(dll); }
-static inline FARPROC GetProcAddress(HMODULE h, const char *name) { return dlsym(h, name); }
 
 /* A path from the system's own encoding to UTF-8 by way of UTF-16. Here it is UTF-8 already, so its
  * bytes are carried through as they are. */

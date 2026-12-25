@@ -43,6 +43,8 @@ static uint64_t g_frames, g_nonzero;
 
 static int clamp16(int64_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int)v; }
 
+static inline int32_t clamp16_32(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+
 /* ---- reverb --------------------------------------------------------------- */
 
 /* The chip's reverb registers, in their order there; offsets are in units of four samples. */
@@ -154,6 +156,17 @@ static void reverb(int32_t *left, int32_t *right) {
 
 /* ---- voices ---------------------------------------------------------------- */
 
+#ifdef SAS_TEST
+int sas_plain;                                /* tests/sas_test.c: as it was */
+#else
+enum { sas_plain = 0 };
+#endif
+
+/* The game plays a sound on two voices at once: what was made of a block for one serves the other, within a mix. */
+#define SHARED 64
+static struct { const uint8_t *from; int16_t before[2], block[28]; } g_shared[SHARED];
+static void shared_forget(void) { for (int i = 0; i < SHARED; i++) g_shared[i].from = NULL; }
+
 static int adpcm_block(voice *v) {
     static const int F0[5] = { 0, 60, 115, 98, 122 }, F1[5] = { 0, 0, -52, -55, -60 };
     if (v->last || v->pos + 16 > v->size) return 0;
@@ -161,12 +174,35 @@ static int adpcm_block(voice *v) {
     if (!b || b[1] == 7) return 0;            /* 7 closes the data and holds none */
     const int shift = b[0] & 15, filter = b[0] >> 4 > 4 ? 0 : b[0] >> 4;
     if (b[1] & 4) v->loop_pos = v->pos;
-    for (int i = 0; i < 28; i++) {
-        const int nibble = b[2 + i / 2] >> (i & 1 ? 4 : 0) & 15;
-        const int s = clamp16(((int16_t)(nibble << 12) >> shift) + ((F0[filter] * v->h1 + F1[filter] * v->h2) >> 6));
-        v->h2 = v->h1;
-        v->block[i] = (int16_t)(v->h1 = s);
+    __typeof__(g_shared[0]) *k = &g_shared[(uintptr_t)b / 16 % SHARED];
+    if (sas_plain) {                          /* the plain way, to test the other */
+        for (int i = 0; i < 28; i++) {
+            const int nibble = b[2 + i / 2] >> (i & 1 ? 4 : 0) & 15;
+            const int s = clamp16(((int16_t)(nibble << 12) >> shift) + ((F0[filter] * v->h1 + F1[filter] * v->h2) >> 6));
+            v->h2 = v->h1;
+            v->block[i] = (int16_t)(v->h1 = s);
+        }
+        goto made;
     }
+    if (k->from != b || k->before[0] != v->h1 || k->before[1] != v->h2) {
+        const int f0 = F0[filter], f1 = F1[filter];
+        int h1 = v->h1, h2 = v->h2;
+        k->from = b;
+        k->before[0] = (int16_t)h1;
+        k->before[1] = (int16_t)h2;
+        for (int i = 0; i < 14; i++) {
+            const int two = b[2 + i], a = clamp16_32(((int16_t)(two << 12) >> shift) + ((f0 * h1 + f1 * h2) >> 6));
+            h2 = clamp16_32(((int16_t)((two & 0xF0) << 8) >> shift) + ((f0 * a + f1 * h1) >> 6));
+            k->block[i * 2] = (int16_t)a;
+            k->block[i * 2 + 1] = (int16_t)h2;
+            h1 = h2;
+            h2 = a;
+        }
+    }
+    memcpy(v->block, k->block, sizeof v->block);
+    v->h1 = v->block[27];
+    v->h2 = v->block[26];
+made:
     v->pos += 16;
     if (b[1] & 1) {
         if ((b[1] & 2) && v->loop) v->pos = v->loop_pos;
@@ -243,16 +279,82 @@ static void mix_voice(voice *v, int32_t (*mix)[4], uint32_t frames) {
     }
 }
 
+/* The same, to the bit, for what plays samples: most of a song's time in here goes there. The numbers fit 32 bits: a sample 16, the
+ * envelope 15 and one. `sends`: whether the last two volumes are heard at all. */
+static void mix_fast(voice *v, int32_t (*mix)[4], uint32_t frames, int sends) {
+    const int32_t l = v->vol[0], r = v->vol[1], sl = v->vol[2], sr = v->vol[3];
+    const uint32_t pitch = v->pitch;
+    uint32_t frac = v->frac;
+    int now = v->now, next = v->next, at = v->at;
+    const int simple = v->source == SRC_ADPCM;
+    sends = sends && (sl || sr);
+    for (uint32_t i = 0; i < frames; i++) {
+        /* at its own pitch and at a loudness that stays, as nearly all of the game's sounds are: to the end of the block at once */
+        while (simple && pitch == 1u << UNITY && !frac && !v->end && at < 28 && i < frames && v->phase == PH_SUSTAIN
+               && (v->rate[PH_SUSTAIN] ? v->env == FULL && v->mode[PH_SUSTAIN] == LINEAR_UP && v->rate[PH_SUSTAIN] > 0 : v->mode[PH_SUSTAIN] != DIRECT)) {
+            const uint32_t n = frames - i < (uint32_t)(28 - at) ? frames - i : (uint32_t)(28 - at);
+            const int32_t loud = v->env >> 15;
+            const int16_t *b = v->block + at;
+            int32_t (*m)[4] = mix + i;
+            if (l == r && !sends) for (uint32_t j = 0; j < n; j++) {
+                const int32_t x = (now * loud >> 15) * l >> UNITY;
+                now = next; next = b[j];
+                m[j][0] += x; m[j][1] += x;
+            } else for (uint32_t j = 0; j < n; j++) {
+                const int32_t x = now * loud >> 15;
+                now = next; next = b[j];
+                m[j][0] += x * l >> UNITY; m[j][1] += x * r >> UNITY;
+                if (sends) { m[j][2] += x * sl >> UNITY; m[j][3] += x * sr >> UNITY; }
+            }
+            i += n;
+            at += (int)n;
+        }
+        if (i == frames) break;
+        int s = now + ((next - now) * (int)frac >> UNITY);
+        for (frac += pitch; frac >= 1u << UNITY; frac -= 1u << UNITY) {
+            now = next;
+            if (v->end) { v->on = 0; v->phase = PH_OFF; v->env = 0; goto over; }
+            if (simple && at < 28) { next = v->block[at++]; continue; }
+            v->at = at;
+            if (!fetch(v, &next)) { next = 0; v->end = 1; }
+            at = v->at;
+        }
+        const int phase = v->phase, mode = v->mode[phase & 3];
+        const int32_t rate = v->rate[phase & 3];
+        if (phase == PH_SUSTAIN && !rate && mode != DIRECT) ;       /* it stays */
+        else if (phase == PH_SUSTAIN && mode == LINEAR_DOWN && rate > 0) v->env = v->env > rate ? v->env - rate : 0;
+        else envelope(v);
+        s = s * (v->env >> 15) >> 15;
+        mix[i][0] += s * l >> UNITY;
+        mix[i][1] += s * r >> UNITY;
+        if (sends) { mix[i][2] += s * sl >> UNITY; mix[i][3] += s * sr >> UNITY; }
+        if (!v->on) break;
+    }
+over:
+    v->frac = frac; v->now = now; v->next = next; v->at = at;
+}
+
 /* What `held` brings is added at its own volumes; NULL for none. */
 static void render(uint32_t to, const int32_t *held) {
     static int32_t mix[MAX_GRAIN][4];
     const int raw = g_mode == 1;              /* sends kept apart, for a game to work on */
     int16_t *out = psp_mem_ptr(to, g_grain * (raw ? 8 : 4));
     memset(mix, 0, g_grain * sizeof mix[0]);
+    shared_forget();
     for (uint32_t i = 0; i < g_voices; i++)
-        if (g_v[i].on && !g_v[i].paused) mix_voice(&g_v[i], mix, g_grain);
+        if (g_v[i].on && !g_v[i].paused) { if (sas_plain || g_v[i].source == SRC_NOISE) mix_voice(&g_v[i], mix, g_grain); else mix_fast(&g_v[i], mix, g_grain, raw || g_type != REV_OFF); }
     g_frames++;
     if (!out) return;
+    const int32_t hl = held ? held[0] : 0, hr = held ? held[1] : 0;
+    if (!sas_plain && !raw && g_type == REV_OFF && hl >= 0 && hl <= 0x7FFF && hr >= 0 && hr <= 0x7FFF) {        /* no reverb, so nothing wet */
+        for (uint32_t i = 0; i < g_grain; i++) {
+            const int32_t a = clamp16_32((g_dry ? mix[i][0] : 0) + (out[i * 2] * hl >> UNITY)), b = clamp16_32((g_dry ? mix[i][1] : 0) + (out[i * 2 + 1] * hr >> UNITY));
+            out[i * 2] = (int16_t)a;
+            out[i * 2 + 1] = (int16_t)b;
+            g_nonzero += (a | b) != 0;
+        }
+        return;
+    }
     for (uint32_t i = 0; i < g_grain; i++) {
         if (raw) { for (int c = 0; c < 4; c++) out[i * 4 + c] = (int16_t)clamp16(mix[i][c]); continue; }
         int32_t wet[2] = { mix[i][2], mix[i][3] };

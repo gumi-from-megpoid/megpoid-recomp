@@ -1,0 +1,80 @@
+#include "save.h"
+#include "../port/port.h"
+#include "dialog.h"
+#include "menu.h"
+#include "text.h"
+
+#include <psprecomp/hle.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#define SAVE "ms0:/PSP/SAVEDATA/ULJM06226DATA00/MIGU.BIN"
+
+static int g_asked;             /* on that page, so there is somebody to tell. The game runs one thread at a time. */
+
+/* When the game was saved, for the player to know it by. 0 if it never was. */
+static int saved_at(char *out, size_t size) {
+    char path[1024];
+    struct stat st;
+    struct tm t;
+    psp_io_host_path(SAVE, path, sizeof path);
+    if (stat(path, &st) != 0 || !localtime_r(&st.st_mtime, &t)) return 0;
+    if (text_english()) { strftime(out, size, "%d %B %Y, %H:%M", &t); if (*out == '0') memmove(out, out + 1, strlen(out)); }
+    else snprintf(out, size, "%d年%d月%d日 %d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+    while (*out == ' ') memmove(out, out + 1, strlen(out));
+    return 1;
+}
+
+static int ask(const char *title, const char *yes, const char *text, const char *when) {
+    dialog d = { .first = 0 };
+    snprintf(d.title, sizeof d.title, "%s", title);
+    snprintf(d.text, sizeof d.text, text, when);
+    snprintf(d.choice[0], sizeof d.choice[0], "%s", yes);
+    snprintf(d.choice[1], sizeof d.choice[1], "%s", text_english() ? "Cancel" : "キャンセル");
+    g_asked = dialog_ask(&d) == 0;
+    return !g_asked;            /* 1: the game is not to go on */
+}
+
+int save_on_save(void) {
+    const int en = text_english();
+    char when[80];
+    if (!saved_at(when, sizeof when)) return ask(en ? "Save" : "セーブ", en ? "Save" : "セーブする", en ? "Save your game?" : "ゲームをセーブしますか？", "");
+    return ask(en ? "Save" : "セーブ", en ? "Save" : "セーブする",
+               en ? "Save your game?\nThis replaces the save of %s." : "ゲームをセーブしますか？\n%sのデータに上書きします。", when);
+}
+
+int save_on_load(void) {
+    const int en = text_english();
+    char when[80];
+    if (!saved_at(when, sizeof when)) {
+        dialog_tell(en ? "Load" : "ロード", en ? "There is no saved game yet." : "セーブデータがありません。");
+        return 1;
+    }
+    return ask(en ? "Load" : "ロード", en ? "Load" : "ロードする",
+               en ? "Load the save of %s?\nWhatever you have not saved since then is lost." : "%sのデータをロードしますか？\nセーブしていない内容は失われます。", when);
+}
+
+static void on_event(int event) {
+    const int en = text_english(), asked = g_asked;
+    g_asked = 0;
+    switch (event) {
+    case PSP_SAVEDATA_SAVED:
+        if (asked) dialog_tell(en ? "Save" : "セーブ", en ? "Your game has been saved." : "セーブしました。");
+        else menu_notice("Saved", "セーブしました");
+        break;
+    case PSP_SAVEDATA_LOADED:
+        if (asked) dialog_tell(en ? "Load" : "ロード", en ? "Your saved game has been loaded." : "ロードしました。");
+        break;
+    case PSP_SAVEDATA_NO_DATA: break;           /* the first start */
+    case PSP_SAVEDATA_UNREADABLE:
+        dialog_tell(en ? "Load" : "ロード", en ? "The saved game could not be read." : "セーブデータを読み込めませんでした。");
+        break;
+    case PSP_SAVEDATA_FAILED:
+        dialog_tell(en ? "Save" : "セーブ", en ? "The game could not be saved. Is the disk full?" : "セーブできませんでした。ディスクの空き容量を確認してください。");
+        break;
+    }
+}
+
+void save_start(void) { psp_savedata_set_event_handler(on_event); }

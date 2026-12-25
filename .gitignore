@@ -1,5 +1,6 @@
 # The game, everything extracted or generated from it, and build output. Never commit any of it.
 /build/
+/dist/
 /data/
 PSP_GAME/
 UMD_DATA.BIN
@@ -11,5 +12,8 @@ UMD_DATA.BIN
 *.PRX
 *.ppm
 keys/
+# A console's own programs, dumped for its emulator
+/dspfirm.cdc
+/ps2/
 .DS_Store
 __pycache__/

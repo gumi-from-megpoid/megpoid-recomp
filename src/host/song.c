@@ -1,16 +1,17 @@
-#import <Foundation/Foundation.h>
-#import <ImageIO/ImageIO.h>
-
 #include "song.h"
 #include "art.h"
 #include "art_draw.h"
 #include "audio_file.h"
 #include "text.h"
+#include "../port/port.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define PER_BEAT 480                /* the ticks of the game's charts */
 #define TAP      240                /* a note of this length is a press; longer ones are held */
 #define DRAWN    8                  /* pictures are drawn this much larger, and kept that way too */
-#define NAMED(s) ([(s) UTF8String] ?: "")
 
 enum { EASY, NORMAL, CHALLENGE, EXPERT, LEVELS };      /* the order of a chart's tracks */
 static const char *const LEVEL[LEVELS] = { "easy", "normal", "challenge", "expert" };
@@ -38,7 +39,7 @@ static int in_lane(int pitch, int level) {
     return pitch;
 }
 
-static int complain(const char *folder, NSString *what) { fprintf(stderr, "mods: %s: %s\n", folder, NAMED(what)); return 0; }
+static int complain(const char *folder, const char *what) { fprintf(stderr, "mods: %s: %s\n", folder, what); return 0; }
 
 static int pitch_of(int p) {
     for (size_t i = 0; i < sizeof PITCH / sizeof *PITCH; i++) if (PITCH[i].pitch == p) return p;
@@ -65,22 +66,22 @@ static int next(bytes *b) { return b->p < b->end ? *b->p++ : 0; }
 static uint32_t next_n(bytes *b, int n) { uint32_t v = 0; while (n--) v = v << 8 | (uint32_t)next(b); return v; }
 static uint32_t next_length(bytes *b) { uint32_t v = 0; int c, n = 0; do { c = next(b); v = v << 7 | (uint32_t)(c & 127); } while (c & 128 && ++n < 4); return v; }
 
-static NSString *read_midi(NSData *d, chart *c) {
-    bytes b = { d.bytes, (const uint8_t *)d.bytes + d.length };
-    if (d.length < 14 || memcmp(b.p, "MThd", 4)) return @"the chart is no MIDI file";
+static const char *read_midi(const uint8_t *d, size_t size_of_all, chart *c) {
+    bytes b = { d, d + size_of_all };
+    if (size_of_all < 14 || memcmp(b.p, "MThd", 4)) return "the chart is no MIDI file";
     b.p += 4;
     const uint32_t head = next_n(&b, 4);
     next_n(&b, 2);
     const int tracks = (int)next_n(&b, 2), division = (int)next_n(&b, 2);
-    if (division & 0x8000 || !division) return @"the MIDI file counts in frames, not in beats";
-    if (head < 6 || head > d.length - 8) return @"the MIDI file is damaged";
-    b.p = (const uint8_t *)d.bytes + 8 + head;
+    if (division & 0x8000 || !division) return "the MIDI file counts in frames, not in beats";
+    if (head < 6 || head > size_of_all - 8) return "the MIDI file is damaged";
+    b.p = d + 8 + head;
     int strange = 0;
     for (int t = 0; t < tracks && b.end - b.p >= 8; t++) {
         const int known = !memcmp(b.p, "MTrk", 4);
         b.p += 4;
         const uint32_t size = next_n(&b, 4);
-        if (size > (uint32_t)(b.end - b.p)) return @"the MIDI file is cut short";
+        if (size > (uint32_t)(b.end - b.p)) return "the MIDI file is cut short";
         bytes k = { b.p, b.p + size };
         b.p += size;
         if (!known) continue;
@@ -120,30 +121,29 @@ static NSString *read_midi(NSData *d, chart *c) {
         }
     }
     if (strange) fprintf(stderr, "mods: %d notes of the MIDI file are of no button and left out\n", strange);
-    return nil;
+    return NULL;
 }
 
 /* ---- charts as text ------------------------------------------------------------- */
 
 /* "[easy]", then lines like "12.5 circle", "14 circle+right" or "16-18 cross" for one that is held: in
  * seconds, or in beats after a line "beats". */
-static NSString *read_text(NSString *all, double bpm, chart *c) {
+static const char *read_text(const char *all, double bpm, chart *c) {
     int level = -1, beats = 0, number = 0;
-    for (NSString *raw in [all componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+    for (const char *raw; (raw = str_cut(&all, "\n")); ) {
         number++;
-        NSString *line = [[raw componentsSeparatedByString:@"#"][0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString;
-        if (!line.length) continue;
-        if ([line isEqualToString:@"beats"]) { beats = 1; continue; }
-        if ([line hasPrefix:@"["]) {
+        const char *line = str_lower(str_trim(str_part(raw, strcspn(raw, "#"))));
+        if (!*line) continue;
+        if (!strcmp(line, "beats")) { beats = 1; continue; }
+        if (*line == '[') {
             level = -1;
-            for (int l = 0; l < LEVELS; l++) if ([line isEqualToString:[NSString stringWithFormat:@"[%s]", LEVEL[l]]]) level = l;
-            if (level < 0) return [NSString stringWithFormat:@"line %d of the chart: no difficulty %@", number, line];
+            for (int l = 0; l < LEVELS; l++) if (!strcmp(line, str("[%s]", LEVEL[l]))) level = l;
+            if (level < 0) return str("line %d of the chart: no difficulty %s", number, line);
             continue;
         }
-        const char *s = line.UTF8String;
         char *end;
-        const double from = strtod(s, &end), per = beats ? 1 : bpm / 60;
-        if (end == s || level < 0) return [NSString stringWithFormat:@"line %d of the chart is no note", number];
+        const double from = strtod(line, &end), per = beats ? 1 : bpm / 60;
+        if (end == line || level < 0) return str("line %d of the chart is no note", number);
         double to = from;
         if (*end == '-') to = strtod(end + 1, &end);
         while (*end == ' ' || *end == '\t' || *end == '+') {
@@ -151,19 +151,18 @@ static NSString *read_text(NSString *all, double bpm, chart *c) {
             const size_t n = strcspn(end, " \t+");
             int pitch = 0;
             for (size_t i = 0; i < sizeof PITCH / sizeof *PITCH; i++) if (strlen(PITCH[i].name) == n && !strncmp(PITCH[i].name, end, n)) pitch = PITCH[i].pitch;
-            if (n && !pitch) return [NSString stringWithFormat:@"line %d of the chart: no button \"%.*s\"", number, (int)n, end];
+            if (n && !pitch) return str("line %d of the chart: no button \"%.*s\"", number, (int)n, end);
             if (n) add_note(&c->level[level], from * per, (to - from) * per, pitch);
             end += n;
         }
     }
-    return nil;
+    return NULL;
 }
 
 /* "12.5 The words", in seconds; a line without words takes the last ones away. */
-static void read_lyrics(NSString *all, double bpm, chart *c) {
+static void read_lyrics(const char *all, double bpm, chart *c) {
     c->lyric_count = 0;
-    for (NSString *line in [all componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        const char *s = line.UTF8String;
+    for (const char *s; (s = str_cut(&all, "\r\n")); ) {
         char *end;
         const double at = strtod(s, &end);
         if (end == s || c->lyric_count == 512) continue;
@@ -258,7 +257,7 @@ static void gim_part(uint8_t *p, int format, int w, int h, int bits, uint32_t by
 }
 
 /* A canvas drawn at DRAWN times w by h, as the game's own kind of picture. */
-static void put_picture(archive *data, NSString *path, const uint32_t *large, int w, int h, const char *pictures) {
+static void put_picture(archive *data, const char *path, const uint32_t *large, int w, int h, const char *pictures) {
     const int n = w * h;
     uint32_t *small = malloc((size_t)n * 4);
     const size_t size = 0x30 + 0x50 + (size_t)n + 0x50 + 1024;
@@ -286,7 +285,7 @@ static void put_picture(archive *data, NSString *path, const uint32_t *large, in
     uint32_t palette[256];
     to_palette(small, n, gim + 0x80, palette);
     memcpy(colours + 0x50, palette, 1024);
-    archive_put(data, path.UTF8String, gim, size);
+    archive_put(data, path, gim, size);
 
     char png[1200];
     snprintf(png, sizeof png, "%s/%016llx_%d.png", pictures, (unsigned long long)text_hash(gim + 0x80, (uint32_t)n), n);
@@ -296,20 +295,21 @@ static void put_picture(archive *data, NSString *path, const uint32_t *large, in
 }
 
 /* A line of text about `x`, no wider than `most`, with a rim and a shadow. */
-static void draw_text(CGContextRef c, NSString *s, CGFloat x, CGFloat base, CGFloat size, CGFloat most, int centred, uint32_t fill, uint32_t rim, CGFloat wide, uint32_t shadow) {
+static void draw_text(CGContextRef c, const char *s, CGFloat x, CGFloat base, CGFloat size, CGFloat most, int centred, uint32_t fill, uint32_t rim, CGFloat wide, uint32_t shadow) {
     CGFloat w;
     CTFontRef font = art_font(ART_BOLD, size);
-    CGPathRef p = art_outline((__bridge CFStringRef)s, font, &w);
-    CFRelease(font);
+    CGPathRef p = cg_outline(s, font, &w);
+    cg_font_release(font);
     const CGFloat k = w > most ? most / w : 1;
     const CGAffineTransform t = { k, 0, 0, 1, centred ? x - w * k / 2 : x, base };
     CGPathRef q = CGPathCreateCopyByTransformingPath(p, &t);
     for (int pass = shadow ? 0 : 1; rim && pass < 2; pass++) {
         CGContextSaveGState(c);
         if (!pass) CGContextTranslateCTM(c, 0.8, 1.6);
-        CGPathRef outline = CGPathCreateCopyByStrokingPath(q, NULL, wide * 2, kCGLineCapRound, kCGLineJoinRound, 4);
-        art_fill(c, outline, pass ? rim : shadow);
-        CGPathRelease(outline);
+        CGContextAddPath(c, q);
+        cg_stroke_colour(c, pass ? rim : shadow);
+        CGContextSetLineWidth(c, wide * 2);
+        CGContextStrokePath(c);
         CGContextRestoreGState(c);
     }
     art_fill(c, q, fill);
@@ -319,38 +319,33 @@ static void draw_text(CGContextRef c, NSString *s, CGFloat x, CGFloat base, CGFl
 
 static uint32_t *new_canvas(int w, int h, CGContextRef *c) {
     uint32_t *px = calloc((size_t)(w * DRAWN) * (size_t)(h * DRAWN), 4);
-    if (!px || !(*c = art_canvas(px, w, h, DRAWN, 0))) abort();
+    if (!px || !(*c = cg_canvas(px, w, h, DRAWN, 0))) abort();
     return px;
 }
 
 #define RGB(r, g, b) (0xFF000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
 
-static void draw_pictures(archive *data, NSString *folder, NSString *banner, int number, NSString *title, NSString *artist, const char *pictures) {
+static void draw_pictures(archive *data, const char *folder, const char *banner, int number, const char *title, const char *artist, const char *pictures) {
     CGContextRef c;
     /* The song's name in the list. */
     uint32_t *px = new_canvas(256, 64, &c);
     draw_text(c, title, 101, 18, 14, 196, 1, RGB(205, 90, 155), 0, 0, 0);
     draw_text(c, artist, 101, 31, 9.5, 190, 1, RGB(205, 90, 155), 0, 0, 0);
     CGContextRelease(c);
-    put_picture(data, [NSString stringWithFormat:@"UI/PSP/BANNER%03d.GIM", number], px, 256, 64, pictures);
+    put_picture(data, str("UI/PSP/BANNER%03d.GIM", number), px, 256, 64, pictures);
     free(px);
 
     /* The card shown before it starts: a photo of 192 by 108, and the name below for the game to lay over it. */
     px = new_canvas(256, 256, &c);
-    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
-    NSURL *url = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:banner]];
-    CGImageSourceRef s = banner.length ? CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL) : NULL;
-    CGImageRef photo = s ? CGImageSourceCreateImageAtIndex(s, 0, NULL) : NULL;
-    if (s) CFRelease(s);
-    if (banner.length && !photo) complain(folder.UTF8String, [@"cannot read the picture " stringByAppendingString:banner]);
+    int iw = 0, ih = 0;
+    uint32_t *photo = *banner ? art_file(str("%s/%s", folder, banner), &iw, &ih) : NULL;
+    if (*banner && !photo) complain(folder, str("cannot read the picture %s", banner));
     CGContextSaveGState(c);
     CGContextClipToRect(c, CGRectMake(0, 0, 192, 108));
     if (photo) {
-        const CGFloat iw = CGImageGetWidth(photo), ih = CGImageGetHeight(photo), k = fmax(192 / iw, 108 / ih);
-        CGContextTranslateCTM(c, 96, 54);
-        CGContextScaleCTM(c, k, -k);
-        CGContextDrawImage(c, CGRectMake(-iw / 2, -ih / 2, iw, ih), photo);
-        CGImageRelease(photo);
+        const CGFloat k = fmax(192.0 / iw, 108.0 / ih);
+        cg_picture(c, photo, iw, ih, CGRectMake(96 - iw * k / 2, 54 - ih * k / 2, iw * k, ih * k));
+        free(photo);
     } else {
         CGPathRef all = CGPathCreateWithRect(CGRectMake(0, 0, 192, 108), NULL);
         art_fill(c, all, RGB(120, 196, 70));
@@ -359,7 +354,7 @@ static void draw_pictures(archive *data, NSString *folder, NSString *banner, int
             CGPathRef ring = CGPathCreateWithEllipseInRect(CGRectMake(150 - i * 22, 90 - i * 22, i * 44, i * 44), NULL);
             CGContextAddPath(c, ring);
             CGContextSetLineWidth(c, 5);
-            CGContextSetRGBStrokeColor(c, 1, 1, 1, 0.35);
+            cg_stroke_colour(c, 0x59FFFFFF);
             CGContextStrokePath(c);
             CGPathRelease(ring);
         }
@@ -368,59 +363,70 @@ static void draw_pictures(archive *data, NSString *folder, NSString *banner, int
     draw_text(c, title, 96, 226, 15, 184, 1, RGB(255, 255, 255), RGB(0, 160, 80), 2.2, RGB(240, 230, 40));
     draw_text(c, artist, 96, 248.5, 13.5, 184, 1, RGB(255, 255, 255), RGB(0, 160, 80), 2.2, RGB(240, 230, 40));
     CGContextRelease(c);
-    put_picture(data, [NSString stringWithFormat:@"UI/PSP/BANNER_S%03d.GIM", number], px, 256, 256, pictures);
+    put_picture(data, str("UI/PSP/BANNER_S%03d.GIM", number), px, 256, 256, pictures);
     free(px);
 
     /* The title over the song itself. */
     px = new_canvas(256, 32, &c);
     draw_text(c, title, 128, 20, 14.5, 244, 1, RGB(255, 255, 255), RGB(125, 40, 90), 1.4, 0);
     CGContextRelease(c);
-    put_picture(data, [NSString stringWithFormat:@"SCENEDATA/S%03d/PSP/TITLETEXT.GIM", number], px, 256, 32, pictures);
+    put_picture(data, str("SCENEDATA/S%03d/PSP/TITLETEXT.GIM", number), px, 256, 32, pictures);
     free(px);
 }
 
 /* ---- the song ----------------------------------------------------------------------- */
 
-static NSDictionary<NSString *, NSString *> *read_ini(NSString *path) {
-    NSString *all = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-    if (!all) return nil;
-    NSMutableDictionary *d = [NSMutableDictionary new];
-    for (NSString *line in [all componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
-        const NSRange eq = [line rangeOfString:@"="];
-        if (eq.location == NSNotFound || [line hasPrefix:@"#"] || [line hasPrefix:@";"]) continue;
-        NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
-        d[[[line substringToIndex:eq.location] stringByTrimmingCharactersInSet:space].lowercaseString] = [[line substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:space];
+typedef struct { const char *key[64], *value[64]; int n; } ini_file;
+static const char *of(const ini_file *f, const char *key) {      /* NULL if it is not there */
+    for (int i = f->n; i--; ) if (!strcmp(f->key[i], key)) return f->value[i];
+    return NULL;
+}
+static const char *of_or(const ini_file *f, const char *key, const char *other) { const char *v = of(f, key); return v ? v : other; }
+static double number_of(const ini_file *f, const char *key) { const char *v = of(f, key); return v ? strtod(v, NULL) : 0; }
+
+/* Into the pool. NULL if there is no such file. */
+static const char *read_words(const char *path) {
+    size_t n;
+    char *d = read_file(path, &n);
+    if (!d) return NULL;
+    const char *s = str_part(d, n);
+    free(d);
+    return strncmp(s, "\xEF\xBB\xBF", 3) ? s : s + 3;
+}
+
+static int read_ini(const char *path, ini_file *f) {
+    const char *all = read_words(path);
+    if (!all) return 0;
+    for (const char *line; f->n < 64 && (line = str_cut(&all, "\r\n")); ) {
+        const size_t eq = strcspn(line, "=");
+        if (!line[eq] || *line == '#' || *line == ';') continue;
+        f->key[f->n] = str_lower(str_trim(str_part(line, eq)));
+        f->value[f->n++] = str_trim(line + eq + 1);
     }
-    return d;
+    return 1;
 }
 
 /* As the game has its strings: Shift-JIS. */
-static bimv *sjis(NSString *s) {
-    NSData *d = [s dataUsingEncoding:CFStringConvertEncodingToNSStringEncoding(kCFStringEncodingDOSJapanese) allowLossyConversion:YES];
-    return bimv_bytes(d.bytes ?: "", (int)d.length);
-}
-static NSString *from_sjis(const char *s) {
-    return CFBridgingRelease(CFStringCreateWithCString(NULL, s, kCFStringEncodingDOSJapanese)) ?: @"";
-}
+static bimv *sjis(const char *s) { s = str_to_sjis(s); return bimv_bytes(s, (int)strlen(s)); }
 
-static bimv *read_tree(archive *a, NSString *path) {
+static bimv *read_tree(archive *a, const char *path) {
     size_t n;
-    uint8_t *d = archive_get(a, path.UTF8String, &n);
+    uint8_t *d = archive_get(a, path, &n);
     bimv *b = d ? bimv_read(d, n) : NULL;
     free(d);
     return b;
 }
-static void put_tree(archive *a, NSString *path, bimv *b) {
+static void put_tree(archive *a, const char *path, bimv *b) {
     size_t n;
     uint8_t *d = bimv_write(b, &n);
-    archive_put(a, path.UTF8String, d, n);
+    archive_put(a, path, d, n);
     free(d);
     bimv_free(b);
 }
 
 /* An AT3 file whose sound is in another file. The game reads it as it would any: its size and times are
  * true, its frames are empty. */
-static void put_sound(archive *a, NSString *path, NSString *file, double start, double seconds) {
+static void put_sound(archive *a, const char *path, const char *file, double start, double seconds) {
     enum { FRAME = 744, SAMPLES = 2048, DELAY = 2572 };
     static const uint8_t GUID[] = { 0x22, 0, 0, 8, 3, 0, 0, 0, 0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44, 0xA1, 0x19, 0xFF, 0xFA, 1, 0xE4, 0xCE, 0x62, 1, 0, 0x28, 0x5C, 0, 0, 0, 0, 0, 0, 0, 0 };
     const uint32_t total = (uint32_t)(seconds * 44100), frames = (total + DELAY + 2 * SAMPLES) / SAMPLES, bytes_ = frames * FRAME;
@@ -432,52 +438,55 @@ static void put_sound(archive *a, NSString *path, NSString *file, double start, 
     memcpy(p + 24, GUID, sizeof GUID); p += 60;
     memcpy(p, "fact", 4); le(p + 4, 12, 4); le(p + 8, total, 4); le(p + 12, DELAY, 4); le(p + 16, DELAY + 184, 4); p += 20;
     song_sound w = { start, seconds, "" };
-    snprintf(w.path, sizeof w.path, "%s", file.fileSystemRepresentation);
+    snprintf(w.path, sizeof w.path, "%s", file);
     memcpy(p, SONG_SOUND, 4); le(p + 4, sizeof w, 4); memcpy(p + 8, &w, sizeof w); p += 8 + sizeof w;
     memcpy(p, "data", 4); le(p + 4, bytes_, 4);
-    archive_put(a, path.UTF8String, d, head + bytes_);
+    archive_put(a, path, d, head + bytes_);
     free(d);
 }
 
-static int build(NSString *folder, archive *data, archive *sound, bimv *list, const char *pictures, chart *c) {
-    const char *where = folder.lastPathComponent.UTF8String;
-    NSDictionary<NSString *, NSString *> *ini = read_ini([folder stringByAppendingPathComponent:@"song.ini"]);
-    if (!ini) return complain(where, @"cannot read song.ini");
-    NSString *title = ini[@"title"], *artist = ini[@"artist"] ?: @"";
-    if (!title.length) return complain(where, @"song.ini has no title");
-    NSString *audio = [[folder stringByAppendingPathComponent:ini[@"audio"] ?: @"song.mp3"] stringByStandardizingPath];
-    const double whole = audio_file_length(audio.fileSystemRepresentation);
-    if (whole <= 0) return complain(where, [@"cannot read the sound file " stringByAppendingString:audio.lastPathComponent]);
-    const double begin = fmax(0, ini[@"start"].doubleValue);
-    double length = ini[@"length"].doubleValue;
+static int build(const char *folder, archive *data, archive *sound, bimv *list, const char *pictures, chart *c) {
+    const char *where = strrchr(folder, '/') ? strrchr(folder, '/') + 1 : folder;
+    ini_file ini = { .n = 0 };
+    if (!read_ini(str("%s/song.ini", folder), &ini)) return complain(where, "cannot read song.ini");
+    const char *title = of_or(&ini, "title", ""), *artist = of_or(&ini, "artist", "");
+    if (!*title) return complain(where, "song.ini has no title");
+    const char *audio = str("%s/%s", folder, of_or(&ini, "audio", "song.mp3"));
+    const double whole = audio_file_length(audio);
+    if (whole <= 0) return complain(where, str("cannot read the sound file %s", strrchr(audio, '/') + 1));
+    const double begin = fmax(0, number_of(&ini, "start"));
+    double length = number_of(&ini, "length");
     if (length <= 0 || begin + length > whole) length = whole - begin;
-    if (length < 5) return complain(where, @"the song is shorter than 5 seconds");
+    if (length < 5) return complain(where, "the song is shorter than 5 seconds");
 
     /* The song whose dance, stage and lights it borrows. */
-    const int base = ini[@"dance"] ? [[ini[@"dance"] stringByTrimmingCharactersInSet:NSCharacterSet.letterCharacterSet] intValue] : 4;
-    NSString *from = [NSString stringWithFormat:@"S%03d", base];
+    const char *dance = of_or(&ini, "dance", "4");
+    const int base = atoi(dance + strcspn(dance, "0123456789"));
+    const char *from = str("S%03d", base);
     const bimv *model = NULL;
-    for (int i = 0; i < list->count; i++) if (!strcmp(bimv_text(list->item[i], "musicId_"), from.UTF8String)) model = list->item[i];
-    if (!model || base > 30) return complain(where, [@"no song of the game to take the dance from: " stringByAppendingString:from]);
+    for (int i = 0; i < list->count; i++) if (!strcmp(bimv_text(list->item[i], "musicId_"), from)) model = list->item[i];
+    if (!model || base > 30) return complain(where, str("no song of the game to take the dance from: %s", from));
 
     /* Its number, which saved games know it by: from the folder's name unless it is given. */
-    int number = ini[@"number"].intValue;
+    int number = (int)number_of(&ini, "number");
     if (number < SONG_FIRST_NEW || number > 999) number = SONG_FIRST_NEW + (int)(bimv_hash(where, strlen(where)) % (1000 - SONG_FIRST_NEW));
     for (int tries = 0, taken = 1; taken && tries < 1000; tries++) {
         taken = 0;
         for (int i = 0; i < list->count; i++) taken |= atoi(bimv_text(list->item[i], "id_")) == number;
         if (taken && ++number > 999) number = SONG_FIRST_NEW;
     }
-    NSString *name = [NSString stringWithFormat:@"S%03d", number];
+    const char *name = str("S%03d", number);
 
-    const double bpm = ini[@"tempo"].doubleValue > 0 ? ini[@"tempo"].doubleValue : 120;
-    NSString *file = ini[@"chart"] ?: @"chart.mid", *full = [folder stringByAppendingPathComponent:file], *problem;
-    if ([file.pathExtension.lowercaseString isEqualToString:@"txt"]) {
-        NSString *all = [NSString stringWithContentsOfFile:full encoding:NSUTF8StringEncoding error:NULL];
-        problem = all ? read_text(all, bpm, c) : [@"cannot read " stringByAppendingString:file];
+    const double bpm = number_of(&ini, "tempo") > 0 ? number_of(&ini, "tempo") : 120;
+    const char *file = of_or(&ini, "chart", "chart.mid"), *full = str("%s/%s", folder, file), *dot = strrchr(file, '.'), *problem;
+    if (dot && !strcmp(str_lower(dot), ".txt")) {
+        const char *all = read_words(full);
+        problem = all ? read_text(all, bpm, c) : str("cannot read %s", file);
     } else {
-        NSData *d = [NSData dataWithContentsOfFile:full];
-        problem = d ? read_midi(d, c) : [@"cannot read " stringByAppendingString:file];
+        size_t n;
+        char *d = read_file(full, &n);
+        problem = d ? read_midi((const uint8_t *)d, n, c) : str("cannot read %s", file);
+        free(d);
     }
     if (problem) return complain(where, problem);
     if (!c->tempo_count || c->tempos[0].beat > 0) {
@@ -485,17 +494,17 @@ static int build(NSString *folder, archive *data, archive *sound, bimv *list, co
         c->tempos[0] = (tempo){ 0, bpm };
         if (c->tempo_count < 512) c->tempo_count++;
     }
-    NSString *words = [NSString stringWithContentsOfFile:[folder stringByAppendingPathComponent:ini[@"lyrics"] ?: @"lyrics.txt"] encoding:NSUTF8StringEncoding error:NULL];
+    const char *words = read_words(str("%s/%s", folder, of_or(&ini, "lyrics", "lyrics.txt")));
     if (words) read_lyrics(words, c->tempos[0].bpm, c);
 
     int most = 0;
     for (int l = 0; l < LEVELS; l++) { qsort(c->level[l].p, (size_t)c->level[l].n, sizeof(note), by_beat); if (c->level[l].n) most = 1; }
-    if (!most) return complain(where, @"the chart has no notes: its tracks are named easy, normal, challenge and expert");
-    const double late = ini[@"offset"].doubleValue / 1000 * c->tempos[0].bpm / 60;    /* the notes, not the sound */
+    if (!most) return complain(where, "the chart has no notes: its tracks are named easy, normal, challenge and expert");
+    const double late = number_of(&ini, "offset") / 1000 * c->tempos[0].bpm / 60;    /* the notes, not the sound */
 
     /* The chart: the tempo and the words, then a track for each difficulty, and two that are not played. */
     bimv *all = bimv_new(BIMV_LIST), *track = bimv_new(BIMV_LIST), *lines = bimv_new(BIMV_LIST);
-    bimv_add(track, event_text("trackName", name.UTF8String, 0));
+    bimv_add(track, event_text("trackName", name, 0));
     for (int i = 0; i < c->tempo_count; i++) bimv_add(track, event_pair("setTempo", tick_of(c->tempos[i].beat), 0, bimv_float((float)c->tempos[i].bpm), NULL));
     bimv_add(track, event_pair("timeSignature", 0, 0, bimv_int(4), bimv_int(4)));
     bimv_add(track, event_pair("end", 0, 0, bimv_int(0), bimv_int(0)));
@@ -503,10 +512,10 @@ static int build(NSString *folder, archive *data, archive *sound, bimv *list, co
         const lyric *y = &c->lyrics[i];
         const int tick = tick_of(y->beat);
         const uint32_t key = *y->text ? bimv_hash(y->text, strlen(y->text)) : 0;
-        NSString *line = @(y->text) ?: @"";
+        const char *line = y->text;
         bimv *row = bimv_new(BIMV_LIST);
         bimv_add(row, bimv_int(tick * 2));          /* this table counts 960 to a beat */
-        bimv_add(row, bimv_string([NSString stringWithFormat:@"0x%x", key].UTF8String));
+        bimv_add(row, bimv_string(str("0x%x", key)));
         bimv_add(row, bimv_int(track->count));
         bimv_add(row, bimv_int(key ? 0 : 3));
         bimv_add(row, bimv_string("1"));
@@ -521,7 +530,7 @@ static int build(NSString *folder, archive *data, archive *sound, bimv *list, co
         uint32_t *px = new_canvas(256, 16, &g);
         draw_text(g, line, 2, 12.2, 11.5, 250, 0, RGB(255, 255, 255), RGB(40, 44, 48), 1.1, 0);
         CGContextRelease(g);
-        put_picture(data, [NSString stringWithFormat:@"SCENEDATA/%@/PSP/0X%X.GIM", name, key], px, 256, 16, pictures);
+        put_picture(data, str("SCENEDATA/%s/PSP/0X%X.GIM", name, key), px, 256, 16, pictures);
         free(px);
     }
     bimv_add(all, track);
@@ -554,23 +563,23 @@ static int build(NSString *folder, archive *data, archive *sound, bimv *list, co
         bimv_add(all, track);
     }
     if (moved) fprintf(stderr, "mods: %s: %d notes are on buttons their difficulty does not have, and were moved to ones it has\n", where, moved);
-    put_tree(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@.MBITS", name, name], all);
-    put_tree(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@_LYRICS.MBITS", name, name], lines);
+    put_tree(data, str("SCENEDATA/%s/%s.MBITS", name, name), all);
+    put_tree(data, str("SCENEDATA/%s/%s_LYRICS.MBITS", name, name), lines);
 
-    bimv *table = read_tree(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@_TABLE.MBITS", from, from]);
-    if (!table || table->type != BIMV_LIST || table->count < 3) { bimv_free(table); return complain(where, @"the game's own song cannot be read"); }
+    bimv *table = read_tree(data, str("SCENEDATA/%s/%s_TABLE.MBITS", from, from));
+    if (!table || table->type != BIMV_LIST || table->count < 3) { bimv_free(table); return complain(where, "the game's own song cannot be read"); }
     bimv_free(table->item[0]);
-    table->item[0] = bimv_string(name.UTF8String);
+    table->item[0] = bimv_string(name);
     bimv_free(table->item[2]);
     table->item[2] = sjis(title);
-    put_tree(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@_TABLE.MBITS", name, name], table);
+    put_tree(data, str("SCENEDATA/%s/%s_TABLE.MBITS", name, name), table);
 
     /* The scene names its sound; what else it names stays the other song's. */
     size_t n;
-    uint8_t *scene = archive_get(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@.BSX", from, from].UTF8String, &n);
-    if (!scene) return complain(where, @"the game's own song has no scene");
-    const char *wav = [from stringByAppendingString:@".wav"].UTF8String;
-    for (size_t i = 0; i + 8 <= n; i++) if (!memcmp(scene + i, wav, 8)) memcpy(scene + i, name.UTF8String, 4);
+    uint8_t *scene = archive_get(data, str("SCENEDATA/%s/%s.BSX", from, from), &n);
+    if (!scene) return complain(where, "the game's own song has no scene");
+    const char *wav = str("%s.wav", from);
+    for (size_t i = 0; i + 8 <= n; i++) if (!memcmp(scene + i, wav, 8)) memcpy(scene + i, name, 4);
     if (n > 0x15C) {
         /* How long it all lasts, in frames; how long the sound does, in seconds and frames; and the first actor. */
         const float seconds = (float)length;
@@ -580,33 +589,34 @@ static int build(NSString *folder, archive *data, archive *sound, bimv *list, co
         le(scene + 0x144, frames, 4);
         le(scene + 0x158, frames, 4);
     }
-    archive_put(data, [NSString stringWithFormat:@"SCENEDATA/%@/%@.BSX", name, name].UTF8String, scene, n);
+    archive_put(data, str("SCENEDATA/%s/%s.BSX", name, name), scene, n);
     free(scene);
-    archive_link(data, [NSString stringWithFormat:@"SCENEDATA/%@/PSP/0X0.GIM", name].UTF8String, [NSString stringWithFormat:@"SCENEDATA/%@/PSP/0X0.GIM", from].UTF8String);
-    for (NSString *part in @[ @"", @"_P1", @"_P2", @"_P3" ])
-        archive_link(data, [NSString stringWithFormat:@"MOTIONS/%@%@.BMM", name, part].UTF8String, [NSString stringWithFormat:@"MOTIONS/%@%@.BMM", from, part].UTF8String);
+    archive_link(data, str("SCENEDATA/%s/PSP/0X0.GIM", name), str("SCENEDATA/%s/PSP/0X0.GIM", from));
+    static const char *const PART[] = { "", "_P1", "_P2", "_P3" };
+    for (int i = 0; i < 4; i++)
+        archive_link(data, str("MOTIONS/%s%s.BMM", name, PART[i]), str("MOTIONS/%s%s.BMM", from, PART[i]));
 
-    const double preview = ini[@"preview"] ? ini[@"preview"].doubleValue : begin + length / 3;
-    put_sound(sound, [NSString stringWithFormat:@"SOUND/STREAM/PSP/%@.AT3", name], audio, begin, length);
-    put_sound(sound, [NSString stringWithFormat:@"SOUND/STREAM/PSP/%@_SHORT.AT3", name], audio, preview, fmin(20, fmax(5, whole - preview)));
-    draw_pictures(data, folder, ini[@"picture"] ?: @"", number, title, artist, pictures);
+    const double preview = of(&ini, "preview") ? number_of(&ini, "preview") : begin + length / 3;
+    put_sound(sound, str("SOUND/STREAM/PSP/%s.AT3", name), audio, begin, length);
+    put_sound(sound, str("SOUND/STREAM/PSP/%s_SHORT.AT3", name), audio, preview, fmin(20, fmax(5, whole - preview)));
+    draw_pictures(data, folder, of_or(&ini, "picture", ""), number, title, artist, pictures);
 
     bimv *entry = bimv_copy(model);
-    const struct { const char *key; NSString *value; } SET[] = {
-        { "id_", [NSString stringWithFormat:@"%d", number] }, { "musicId_", name }, { "listIcon_", [NSString stringWithFormat:@"banner%03d", number] },
-        { "name_", title }, { "pname_", artist }, { "lyricist_", ini[@"lyricist"] ?: artist }, { "composer_", ini[@"composer"] ?: artist },
-        { "arranger_", ini[@"arranger"] ?: ini[@"composer"] ?: artist }, { "scoreName_", [NSString stringWithFormat:@"music_sequence/%@.mbits", name] },
-        { "tempo_", [NSString stringWithFormat:@"%.0f", c->tempos[0].bpm] }, { "length_", [NSString stringWithFormat:@"%.0f", length] },
-        { "openId_", @"1" }, { "downloadFlg_", @"0" },
+    const struct { const char *key; const char *value; } SET[] = {
+        { "id_", str("%d", number) }, { "musicId_", name }, { "listIcon_", str("banner%03d", number) },
+        { "name_", title }, { "pname_", artist }, { "lyricist_", of_or(&ini, "lyricist", artist) }, { "composer_", of_or(&ini, "composer", artist) },
+        { "arranger_", of_or(&ini, "arranger", of_or(&ini, "composer", artist)) }, { "scoreName_", str("music_sequence/%s.mbits", name) },
+        { "tempo_", str("%.0f", c->tempos[0].bpm) }, { "length_", str("%.0f", length) },
+        { "openId_", "1" }, { "downloadFlg_", "0" },
     };
     for (size_t i = 0; i < sizeof SET / sizeof *SET; i++) bimv_set(entry, SET[i].key, sjis(SET[i].value));
-    if (ini[@"dancer"]) bimv_set(entry, "choreographer_", sjis(ini[@"dancer"]));
+    if (of(&ini, "dancer")) bimv_set(entry, "choreographer_", sjis(of(&ini, "dancer")));
     for (int l = 0; l < LEVELS; l++) {
-        const int stars = ini[@(LEVEL[l])].intValue;
-        if (stars > 0) bimv_set(entry, [NSString stringWithFormat:@"%sLevel_", LEVEL[l]].UTF8String, sjis([NSString stringWithFormat:@"%d", stars > 10 ? 10 : stars]));
+        const int stars = (int)number_of(&ini, LEVEL[l]);
+        if (stars > 0) bimv_set(entry, str("%sLevel_", LEVEL[l]), sjis(str("%d", stars > 10 ? 10 : stars)));
     }
     bimv_add(list, entry);
-    fprintf(stderr, "mods: song %d: %s\n", number, title.UTF8String);
+    fprintf(stderr, "mods: song %d: %s\n", number, title);
     return number;
 }
 
@@ -614,7 +624,9 @@ int song_build(const char *folder, archive *data, archive *sound, bimv *list, co
     chart *c = calloc(1, sizeof *c);
     if (!c) return 0;
     int number;
-    @autoreleasepool { number = build(@(folder), data, sound, list, pictures, c); }
+    void *pool = pool_in();
+    number = build(folder, data, sound, list, pictures, c);
+    pool_out(pool);
     for (int l = 0; l < LEVELS; l++) free(c->level[l].p);
     free(c);
     return number;
@@ -626,14 +638,15 @@ static struct { int number; char title[192], artist[192]; } g_song[512];
 static int g_songs;
 
 void song_titles(archive *data) {
-    bimv *list = read_tree(data, @SONG_LIST);
-    @autoreleasepool {
-        for (int i = 0; list && i < list->count && g_songs < 512; i++) {
-            g_song[g_songs].number = atoi(bimv_text(list->item[i], "id_"));
-            snprintf(g_song[g_songs].title, sizeof g_song->title, "%s", NAMED(from_sjis(bimv_text(list->item[i], "name_"))));
-            snprintf(g_song[g_songs++].artist, sizeof g_song->artist, "%s", NAMED(from_sjis(bimv_text(list->item[i], "pname_"))));
-        }
+    bimv *list = read_tree(data, SONG_LIST);
+    void *pool = pool_in();
+    for (int i = 0; list && i < list->count && g_songs < 512; i++) {
+        const char *title = bimv_text(list->item[i], "name_"), *artist = bimv_text(list->item[i], "pname_");
+        g_song[g_songs].number = atoi(bimv_text(list->item[i], "id_"));
+        snprintf(g_song[g_songs].title, sizeof g_song->title, "%s", str_from_sjis(title, strlen(title)));
+        snprintf(g_song[g_songs++].artist, sizeof g_song->artist, "%s", str_from_sjis(artist, strlen(artist)));
     }
+    pool_out(pool);
     bimv_free(list);
 }
 

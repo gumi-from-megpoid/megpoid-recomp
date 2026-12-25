@@ -8,7 +8,7 @@
 
 #include <psprecomp/render.h>
 
-/* Lets render.c offer the renderer of render_metal.m by its name for a hardware one, "gl". */
+/* Lets render.c offer its renderer by the name psprecomp has for a hardware one, "gl". */
 #define PSPRECOMP_HAS_GL 1
 
 static void sw_draw(int prim, const psp_vertex *v, int count, const psp_draw_state *st);
@@ -155,3 +155,6 @@ static void sw_draw(int prim, const psp_vertex *v, int count, const psp_draw_sta
     draw(prim, v, count, st);
 #endif
 }
+
+/* psprecomp tells its own window, which is left out, that somebody else draws. */
+void psp_window_set_external(int on) { (void)on; }

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>Megpoid the Music#</string>
+	<key>CFBundleName</key><string>Megpoid the Music#</string>
+	<key>CFBundleDisplayName</key><string>Megpoid the Music#</string>
+	<key>CFBundleIdentifier</key><string>recomp.megpoid.themusicsharp</string>
+	<key>CFBundleIconFile</key><string>megpoid</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.music-games</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+	<key>GCSupportsControllerUserInteraction</key><true/>
+	<key>GCSupportsGameMode</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>To find and open rooms for playing together on this network.</string>
+</dict>
+</plist>
