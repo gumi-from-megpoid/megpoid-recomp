@@ -274,13 +274,14 @@ static void encode_flat(SDL_GPUCommandBuffer *c, SDL_GPURenderPass *e, SDL_GPUTe
     SDL_DrawGPUPrimitives(e, 4, 1, 0, 0);
 }
 
-static void encode(SDL_GPUCommandBuffer *c, SDL_GPUTexture *out, const gpu_picture *q) {
-    static target many, depth, middle;
+/* `aside`: for a texture. It has targets of its own, as its size is another than the window's. */
+static void encode(SDL_GPUCommandBuffer *c, SDL_GPUTexture *out, const gpu_picture *q, int aside) {
+    static target many[2], depth[2], middle;
     const int tw = q->tw, th = q->th, samples = q->samples;
     const SDL_GPUTextureUsageFlags colour = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
     SDL_GPUTexture *to = q->between ? fitting(&middle, tw, th, 1, g_format, colour | SDL_GPU_TEXTUREUSAGE_SAMPLER) : out;
-    SDL_GPUTexture *on = samples > 1 ? fitting(&many, tw, th, samples, g_format, colour) : to;
-    SDL_GPUTexture *deep = fitting(&depth, tw, th, samples, g_depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    SDL_GPUTexture *on = samples > 1 ? fitting(&many[aside], tw, th, samples, g_format, colour) : to;
+    SDL_GPUTexture *deep = fitting(&depth[aside], tw, th, samples, g_depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     if (!to || !on || !deep) return;
     SDL_GPURenderPass *e = SDL_BeginGPURenderPass(c,
         &(SDL_GPUColorTargetInfo){ .texture = on, .clear_color = { 0, 0, 0, 1 }, .load_op = SDL_GPU_LOADOP_CLEAR,
@@ -306,7 +307,7 @@ int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
     SDL_GPUTexture *t = fitting(&off, p->w, p->h, 1, g_format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     SDL_GPUCommandBuffer *c = t ? SDL_AcquireGPUCommandBuffer(g_device) : NULL;
     if (!c) return -1;
-    encode(c, t, p);
+    encode(c, t, p, 0);
     const Uint32 bytes = (Uint32)p->w * (Uint32)p->h * 4;
     SDL_GPUTransferBuffer *b = read ? SDL_CreateGPUTransferBuffer(g_device, &(SDL_GPUTransferBufferCreateInfo){ SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0 }) : NULL;
     if (b) {
@@ -328,11 +329,31 @@ int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
     return !read || px ? 0 : -1;
 }
 
+gpu_texture *gpu_draw_texture(const gpu_picture *p) {
+    Uint32 levels = 1;
+    while (p->w >> levels || p->h >> levels) levels++;
+    SDL_GPUTexture *t = SDL_CreateGPUTexture(g_device, &(SDL_GPUTextureCreateInfo){ .type = SDL_GPU_TEXTURETYPE_2D, .format = g_format,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, .width = (Uint32)p->w, .height = (Uint32)p->h, .layer_count_or_depth = 1, .num_levels = levels });
+    SDL_GPUCommandBuffer *c = t ? SDL_AcquireGPUCommandBuffer(g_device) : NULL;
+    gpu_texture *g = c ? malloc(sizeof *g) : NULL;
+    if (!g) {
+        fprintf(stderr, "vulkan: %s\n", SDL_GetError());
+        if (c) SDL_CancelGPUCommandBuffer(c);
+        if (t) SDL_ReleaseGPUTexture(g_device, t);
+        return NULL;
+    }
+    encode(c, t, p, 1);
+    SDL_GenerateMipmapsForGPUTexture(c, t);
+    SDL_SubmitGPUCommandBuffer(c);
+    g->t = t;
+    return g;
+}
+
 typedef struct { SDL_GPUCommandBuffer *c; SDL_GPUTexture *t; } window_out;
 
 void gpu_draw_window(const gpu_picture *p, void *out) {
     const window_out *o = out;
-    encode(o->c, o->t, p);
+    encode(o->c, o->t, p, 0);
 }
 
 void gpu_resized(int w, int h) { (void)w; (void)h; }     /* SDL sees to it */

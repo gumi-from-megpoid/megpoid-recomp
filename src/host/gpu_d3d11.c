@@ -472,23 +472,25 @@ static void encode_flat(ID3D11ShaderResourceView *t, const float rect[4]) {
     ID3D11DeviceContext_Draw(g_context, 4, 0);
 }
 
-static void encode(ID3D11Texture2D *out, ID3D11RenderTargetView *seen, const gpu_picture *q) {
-    static target many, depth, middle;
+/* `aside`: for a texture. It has targets of its own, as its size is another than the window's. */
+static void encode(ID3D11Texture2D *out, ID3D11RenderTargetView *seen, const gpu_picture *q, int aside) {
+    static target manys[2], depths[2], middle;
+    target *const many = &manys[aside], *const depth = &depths[aside];
     static const float BLACK[4] = { 0, 0, 0, 1 };
     ID3D11DeviceContext *c = g_context;
     ID3D11ShaderResourceView *const nothing = NULL;
     const DXGI_FORMAT format = DXGI_FORMAT_B8G8R8A8_UNORM;
     if (q->between && !fitting(&middle, q->tw, q->th, 1, format, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE)) return;
-    if (q->samples > 1 && !fitting(&many, q->tw, q->th, q->samples, format, D3D11_BIND_RENDER_TARGET)) return;
-    if (!fitting(&depth, q->tw, q->th, q->samples, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL)) return;
+    if (q->samples > 1 && !fitting(many, q->tw, q->th, q->samples, format, D3D11_BIND_RENDER_TARGET)) return;
+    if (!fitting(depth, q->tw, q->th, q->samples, DXGI_FORMAT_D32_FLOAT, D3D11_BIND_DEPTH_STENCIL)) return;
     ID3D11Texture2D *to = q->between ? middle.t : out;
-    ID3D11RenderTargetView *on = q->samples > 1 ? many.colour : q->between ? middle.colour : seen;
+    ID3D11RenderTargetView *on = q->samples > 1 ? many->colour : q->between ? middle.colour : seen;
     ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &nothing);       /* it may be the picture in between */
-    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &on, depth.depth);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &on, depth->depth);
     ID3D11DeviceContext_ClearRenderTargetView(c, on, BLACK);
-    ID3D11DeviceContext_ClearDepthStencilView(c, depth.depth, D3D11_CLEAR_DEPTH, 0, 0);
+    ID3D11DeviceContext_ClearDepthStencilView(c, depth->depth, D3D11_CLEAR_DEPTH, 0, 0);
     if (q->count) encode_draws(q);
-    if (q->samples > 1) ID3D11DeviceContext_ResolveSubresource(c, (ID3D11Resource *)to, 0, (ID3D11Resource *)many.t, 0, format);
+    if (q->samples > 1) ID3D11DeviceContext_ResolveSubresource(c, (ID3D11Resource *)to, 0, (ID3D11Resource *)many->t, 0, format);
 
     if (!q->between && !q->overs) return;
     const D3D11_VIEWPORT whole = { 0, 0, (float)q->w, (float)q->h, 0, 1 };
@@ -515,7 +517,7 @@ static void encode(ID3D11Texture2D *out, ID3D11RenderTargetView *seen, const gpu
 int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
     static target off;
     if (!fitting(&off, p->w, p->h, 1, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET)) return -1;
-    encode(off.t, off.colour, p);
+    encode(off.t, off.colour, p, 0);
     if (!read) {                /* until it is done, for those who time it */
         static ID3D11Query *done;
         const D3D11_QUERY_DESC q = { D3D11_QUERY_EVENT, 0 };
@@ -541,11 +543,32 @@ int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
     return no ? -1 : 0;
 }
 
+gpu_texture *gpu_draw_texture(const gpu_picture *p) {
+    const D3D11_TEXTURE2D_DESC d = { (UINT)p->w, (UINT)p->h, 0, 1, DXGI_FORMAT_B8G8R8A8_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT,
+                                     D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS };
+    ID3D11Texture2D *t = NULL;
+    ID3D11RenderTargetView *on = NULL;
+    gpu_texture *g = calloc(1, sizeof *g);
+    if (g && (bad(ID3D11Device_CreateTexture2D(g_device, &d, NULL, &t), "texture") || bad(ID3D11Device_CreateRenderTargetView(g_device, (ID3D11Resource *)t, NULL, &on), "target") ||
+              bad(ID3D11Device_CreateShaderResourceView(g_device, (ID3D11Resource *)t, NULL, &g->v), "view"))) {
+        free(g);
+        g = NULL;
+    }
+    if (g) {
+        encode(t, on, p, 1);
+        ID3D11DeviceContext_OMSetRenderTargets(g_context, 0, NULL, NULL);
+        ID3D11DeviceContext_GenerateMips(g_context, g->v);
+    }
+    DROP(on);
+    DROP(t);
+    return g;
+}
+
 typedef struct { ID3D11Texture2D *t; ID3D11RenderTargetView *v; } window_out;
 
 void gpu_draw_window(const gpu_picture *p, void *out) {
     const window_out *o = out;
-    encode(o->t, o->v, p);
+    encode(o->t, o->v, p, 0);
 }
 
 void gpu_resized(int w, int h) {

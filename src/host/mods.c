@@ -466,6 +466,31 @@ static void read_info(int i) {
     m->songs = songs_of(i, NULL, NULL);
 }
 
+/* The pictures of the menus are one piece near the end of the archive, and the song list reads some of them in the
+ * middle of a movement. Once read, the system has them in memory, also where the disk is slow. */
+#define MENUS_AT 185000000L
+#define MENUS_MOST (64 << 20)
+
+static void *read_ahead_main(void *arg) {
+    FILE *f = fopen(arg, "rb");
+    char *part = malloc(1 << 18);
+    if (f && part && !fseek(f, MENUS_AT, SEEK_SET))
+        for (int n = 0; n < MENUS_MOST && fread(part, 1, 1 << 18, f) == 1 << 18; n += 1 << 18) sleep_seconds(0.001);
+    free(part);
+    if (f) fclose(f);
+    free(arg);
+    return NULL;
+}
+
+static void read_ahead(const char *usrdir) {
+    char path[PATHS + 16];
+    snprintf(path, sizeof path, "%s/DATA.ZIP", usrdir);
+    char *copy = strdup(path);
+    pthread_t thread;
+    if (copy && !pthread_create(&thread, NULL, read_ahead_main, copy)) pthread_detach(thread);
+    else free(copy);
+}
+
 const char *mods_start(const char *disc) {
     char path[PATHS], stamp[PATHS];
     int n;
@@ -524,6 +549,7 @@ const char *mods_start(const char *disc) {
         walk(path, "", find_picture, &f, 0);
     }
     snprintf(path, sizeof path, "%s/PSP_GAME/USRDIR", use);
+    read_ahead(path);
     if ((data = archive_open(path, "DATA"))) { song_titles(data); archive_close(data); }
     return use;
 }

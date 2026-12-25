@@ -67,7 +67,7 @@ def statement(text, value, prefix):
             to, of = sum(columns(n[0], n[2]), []), sum(columns(n[1], n[2]), [])
             if not set(to) & set(of): return " ".join("v[%d] = v[%d];" % p for p in zip(to, of))
         if op == "vtfm":
-            c, x = columns(n[1], n[3]), lanes(n[2], n[3])
+            c, x = columns(n[1] ^ 32, n[3]), lanes(n[2], n[3])       # its first operand is taken transposed: src/host/vtfm.c
             return result(n[0], n[3], None, [" + ".join("v[%d] * v[%d]" % (c[k][r], x[k]) for k in range(n[3])) for r in range(n[3])])
         if op == "vmmul" and n[3] == 4 and n[0] & 32 and not n[1] & 32 and n[2] & 32 and len({x >> 2 & 7 for x in n[:3]}) == 3:
             return "product(v + %d, v + %d, v + %d);" % tuple((x >> 2 & 7) * 4 for x in (n[0], n[2], n[1]))

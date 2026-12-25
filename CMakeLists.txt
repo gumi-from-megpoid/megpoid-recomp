@@ -43,14 +43,16 @@ add_subdirectory(third_party/psprecomp)
 # The renderer is psprecomp's with parts replaced: src/host/render_soft.c includes the original.
 get_target_property(TOOLKIT_SOURCES psprecomp SOURCES)
 # Its window and its renderer for OpenGL, both for Windows alone, are not used.
-list(REMOVE_ITEM TOOLKIT_SOURCES src/render.c src/render_gl.c src/window.c src/hle/mpeg.c src/hle/sascore.c)
+list(REMOVE_ITEM TOOLKIT_SOURCES src/render.c src/render_gl.c src/window.c src/hle/mpeg.c src/hle/ge.c src/hle/sascore.c)
 set_property(TARGET psprecomp PROPERTY SOURCES ${TOOLKIT_SOURCES})
 if(WIN32)
     get_target_property(TOOLKIT_LIBS psprecomp INTERFACE_LINK_LIBRARIES)
     list(REMOVE_ITEM TOOLKIT_LIBS xinput9_1_0 opengl32 gdi32)
     set_property(TARGET psprecomp PROPERTY INTERFACE_LINK_LIBRARIES ${TOOLKIT_LIBS})
 endif()
-target_sources(psprecomp PRIVATE "${CMAKE_SOURCE_DIR}/src/host/render_soft.c" "${CMAKE_SOURCE_DIR}/src/host/sas.c")
+target_sources(psprecomp PRIVATE "${CMAKE_SOURCE_DIR}/src/host/render_soft.c" "${CMAKE_SOURCE_DIR}/src/host/sas.c" "${CMAKE_SOURCE_DIR}/src/host/vtfm.c")
+# One of its vector instructions is wrong: src/host/vtfm.c stands before it.
+set_property(SOURCE "${CMAKE_SOURCE_DIR}/third_party/psprecomp/src/vfpu.c" TARGET_DIRECTORY psprecomp APPEND PROPERTY COMPILE_DEFINITIONS psp_vtfm=toolkit_vtfm)
 # Its sound mixer has no noise, reverb or true envelopes; src/host/sas.c does all of it.
 # The movie player keeps at most 256 pictures waiting and drops the oldest. The opening movie starts
 # with pictures so small that more fit in the game's buffer, and the first ones, which the decoder
@@ -66,6 +68,20 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/mpeg.c" CONTENT "${MPEG_LONGER}" @ONL
 target_sources(psprecomp PRIVATE "${CMAKE_BINARY_DIR}/mpeg.c")
 # It loads FFmpeg the Windows way; src/compat stands in for that.
 set_property(SOURCE "${CMAKE_BINARY_DIR}/mpeg.c" TARGET_DIRECTORY psprecomp APPEND PROPERTY COMPILE_OPTIONS "-I${CMAKE_SOURCE_DIR}/src/compat")
+
+# Its GE leaves out the command that copies a part of a picture, by which the stage's screens show the stage.
+set(TOOLKIT_GE "${CMAKE_SOURCE_DIR}/third_party/psprecomp/src/hle/ge.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${TOOLKIT_GE}")
+file(READ "${TOOLKIT_GE}" GE_TEXT)
+string(REPLACE "        default:\n            if (light_cmd(cmd, arg)) break;\n"
+    "        case 0xEA: { void render_copy(const uint32_t *last, uint32_t arg); render_copy(g_ge.op_last, arg); break; }\n\n        default:\n            if (light_cmd(cmd, arg)) break;\n"
+    GE_COPIES "${GE_TEXT}")
+if(GE_COPIES STREQUAL GE_TEXT)
+    message(FATAL_ERROR "psprecomp's ge.c no longer has the place where this build adds the copy")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/ge.c" CONTENT "${GE_COPIES}" @ONLY)
+target_sources(psprecomp PRIVATE "${CMAKE_BINARY_DIR}/ge.c")
+set_property(SOURCE "${CMAKE_BINARY_DIR}/ge.c" TARGET_DIRECTORY psprecomp APPEND PROPERTY COMPILE_OPTIONS "-I${CMAKE_SOURCE_DIR}/third_party/psprecomp/src/hle")
 
 if(ANDROID)
     target_compile_options(psprecomp PRIVATE -include "${CMAKE_SOURCE_DIR}/src/compat/android.h")
@@ -129,7 +145,7 @@ if(MEGPOID_GEN OR MEGPOID_PLAYER)
     endif()
     target_link_libraries(megpoid_game PUBLIC psprecomp)
 
-    set(HOST main.c list.c window.c input.c touch.c settings.c menu.c panel.c look.c dialog.c save.c script.c screen.c render.c art.c
+    set(HOST main.c list.c scroll.c window.c input.c touch.c settings.c menu.c panel.c look.c dialog.c save.c script.c screen.c render.c art.c
         enlarge.c text.c firmware.c link.c session.c room.c stage.c home.c bench.c bench_steps.c versus.c welcome.c match.c lobby.c scores.c scores_text.c ranks.c bars.c atrac.c audio.c preempt.c state.c unlock.c discord.c
         mods.c name.c notes.c pace.c song.c page.c page_load.c lyric.c caption.c osk.c osk_text.c bimv.c archive.c audio_file.c)
     if(APPLE)

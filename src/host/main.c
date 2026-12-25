@@ -26,6 +26,7 @@
 #include "save.h"
 #include "preempt.h"
 #include "screen.h"
+#include "scroll.h"
 #include "script.h"
 #include "scores.h"
 #include "settings.h"
@@ -143,6 +144,7 @@ static void *guest_main(void *arg) {
     psp_cpu_reset();
     psp_hle_init();                    /* makes this the scheduler's boot thread */
     firmware_register();
+    scroll_open();
     atrac_register();
     screen_register(g_gpu);
     osk_start();

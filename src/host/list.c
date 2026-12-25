@@ -4,6 +4,7 @@
  * nothing has to be waited for: all of it is done in the frame of the step, by the game's own routines. That takes
  * a small part of the frame. */
 #include "list.h"
+#include "scroll.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/dispatch.h>
@@ -36,7 +37,7 @@
 #define CREATE_THREAD 0x08AF13FCu  /* (thread, name, priority, stack) */
 #define START_THREAD  0x08AF15D0u
 #define NAME          0x08C46B1Cu
-#define PRIORITY      0x6F
+#define PRIORITY      0x10         /* the game has 0x6F, the last of all; but a frame waits for it, and it is short */
 #define STACK         0x10000
 
 #define PAGE_FRAME    0x08AAE454u  /* (page) and the time passed */
@@ -46,6 +47,9 @@
 #define DROP          0x08A560A8u  /* (picture), the second time for good */
 #define ASK           0x08A7C050u  /* (picture) */
 #define TAKE          0x08A7DCF4u  /* (picture) */
+
+#define DRAW_SYNC     0xB287BD61u  /* sceGeDrawSync(1): */
+#define DRAWING       2u           /* the last frame is still being drawn */
 
 #define STEP_US       100
 #define MOST_US       30000        /* no more, whatever it is doing */
@@ -88,9 +92,23 @@ static uint32_t find_part(uint32_t page, uint32_t part) {
     return 0;
 }
 
+/* The new pictures take the place of the old ones in memory, and after a late frame those are still being drawn. The
+ * disc of the PSP was never that fast. */
+static void wait_for_drawing(void) {
+    const psp_cpu_state keep = psp_cpu;
+    for (int us = 0; us < MOST_US; us += STEP_US) {
+        psp_cpu.r[4] = 1;
+        psp_hle_call(DRAW_SYNC);
+        if (psp_cpu.r[2] != DRAWING) break;
+        psp_threadman_sleep_us(STEP_US);
+    }
+    psp_cpu = keep;
+}
+
 static void load(uint32_t page, uint32_t part, uint32_t at, const uint32_t *pictures, int count) {
     if (psp_read8(page + BUSY) || psp_read8(part + PART_STATE) & (PART_ASKED | PART_LOADING | PART_NEW)) return;
     if (!psp_read32(page + LOADER) || !call(PAGE_MAY_LOAD, page, 0, 0, 0)) return;
+    wait_for_drawing();
     for (int i = 0; i < count; i++) {
         const uint32_t p = pictures[i];
         if (psp_read32(p + PART) != part || !(psp_read8(p + STATE) & SHOWN)) continue;
@@ -113,17 +131,22 @@ static void load(uint32_t page, uint32_t part, uint32_t at, const uint32_t *pict
 }
 
 int list_on_page(void) {
-    if (!g_changes) return 0;
+    static int again;
     const uint32_t page = psp_cpu.r[4];
+    if (!again) psp_cpu.f[12] = scroll_on_page(page, psp_cpu.f[12]);
+    if (!g_changes) return 0;
     uint32_t pictures[MOST];
     int count = 0, left = 0;
     for (int i = 0; i < g_changes; i++)
         if (find_part(page, psp_read32(g_changed[i] + PART))) pictures[count++] = g_changed[i];
         else g_changed[left++] = g_changed[i];
     if (!count) return 0;
+    scroll_on_rows(page);
     /* The game's own frame first: it is what moves the rows. This comes here again, with no changes left. */
     g_changes = left;
+    again = 1;
     call(PAGE_FRAME, page, 0, 0, 0);
+    again = 0;
     for (int i = 0; i < count; i++) {
         const uint32_t part = psp_read32(pictures[i] + PART), at = find_part(page, part);
         if (at && psp_read8(pictures[i] + STATE) & WANTED) load(page, part, at, pictures, count);

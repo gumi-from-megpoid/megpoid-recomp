@@ -61,6 +61,8 @@ gpu_vertices *gpu_vertices_new(const vertex *v, int n);
 void gpu_vertices_free(gpu_vertices *v);
 /* Draws it for nobody; into `read`, 0xAABBGGRR, unless that is NULL. 0 if it worked. */
 int  gpu_draw_off(const gpu_picture *p, uint32_t *read);
+/* Draws it into a texture of its own, w by h, without waiting for it: for a picture that is part of the next. Or NULL. */
+gpu_texture *gpu_draw_texture(const gpu_picture *p);
 /* Shows it: only inside of what gpu_run calls. */
 void gpu_draw_window(const gpu_picture *p, void *out);
 /* Never comes back: calls `present` whenever the window wants a picture w by h, that is seen at `when`. */

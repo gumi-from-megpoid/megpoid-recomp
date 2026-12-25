@@ -4,14 +4,15 @@
  * - Where the display is faster than the game, each draw is matched with its like in the frame
  *   before, and the GPU moves the vertices between the two.
  *
- * Nothing drawn goes back to the PSP's memory: the game never reads it nor draws with it as a
- * texture. */
+ * Nothing drawn goes back to the PSP's memory, as the game never reads it. Where it copies a picture
+ * to draw with it, for the screens on some stages, that is drawn once more, into a texture: render_copy. */
 #include "render.h"
 #include "bars.h"
 #include "art.h"
 #include "gpu.h"
 #include "notes.h"
 #include "pace.h"
+#include "scroll.h"
 #include "settings.h"
 #include "tex_row.h"
 #include "window.h"
@@ -31,12 +32,14 @@
 #define W 480
 #define H 272
 #define TARGETS 8
+#define COPY 2               /* times the PSP's size, for a picture that is drawn with */
 #define TEX_SLOTS 4096
 #define TEX_LIVE 2048
 #define TEX_SIDE 1024
 #define MOST_DRAWS 20000     /* of a picture the game keeps drawing on without clearing it */
 #define QUEUE 4              /* frames waiting for their time */
 #define ART_WAIT 0.012    /* for pictures that are only sharper */
+#define ART_MOVING 0.002  /* for both while the song list moves: the frame is worth more, and what is new is not in sight yet */
 #define ART_MUST 0.25   /* for those that say something else than the game's: no frame shows the old ones */
 #define ART_KEPT (384ull << 20)   /* bytes of pictures kept for when they are wanted again */
 
@@ -55,6 +58,7 @@ typedef struct {
 
 typedef struct {
     artwork *picture;            /* or NULL */
+    uint64_t shows;              /* its texture's content */
     uint64_t key;                /* what it is, to find it in the frame before */
     uint32_t blend, blend_colour;/* packed: see blend_key */
     int first, count;            /* vertices */
@@ -361,13 +365,42 @@ static void decode(texture *e, const psp_draw_state *st) {
     crew_do(g_art_crew, urgent > 1 ? g_art_must : urgent ? g_art_urgent : NULL, make_art, m);
 }
 
+/* A copy the game made of a picture it drew, for as long as nothing else is written to that place. */
+static struct { uint32_t addr, stride, bytes; uint64_t under; uint64_t checked; texture as; } g_copy;
+
+static uint64_t under_copy(void) {
+    const uint8_t *p = psp_mem_ptr(g_copy.addr, g_copy.bytes);
+    return p ? hash_bytes(p, g_copy.bytes) : 0;
+}
+
+static void forget_copy(void) {
+    art_drop(g_copy.as.picture);
+    memset(&g_copy, 0, sizeof g_copy);
+}
+
+static texture *copied(const psp_draw_state *st) {
+    if (!g_copy.as.picture || vram_offset(st->tex_addr) != vram_offset(g_copy.addr) || (st->tex_addr & 0x0F000000) != 0x04000000 ||
+        (uint32_t)st->tex_bw != g_copy.stride || st->tex_fmt != g_copy.as.fmt || st->tex_swizzle) return NULL;
+    if (g_copy.checked != g_frame && under_copy() != g_copy.under) { forget_copy(); return NULL; }
+    g_copy.checked = g_frame;
+    return &g_copy.as;
+}
+
 static void forget_textures(void) {
     for (int i = 0; i < TEX_SLOTS; i++) if (g_textures[i].used) art_drop(g_textures[i].picture);
     memset(g_textures, 0, sizeof g_textures);
     g_live = 0;
 }
 
+/* For tests/list.sh, MEGPOID_FRAMES=<file>: when each frame of the game's was ready, and the ms spent on what is new in it:
+ * waiting for the window, waiting for pictures, taking textures in, and how many of those. */
+static FILE *g_frame_log;
+static double g_taking;
+static int g_taken;
+
 static texture *get_texture(const psp_draw_state *st) {
+    texture *copy = copied(st);
+    if (copy) return copy;
     /* What the colours are read through is part of what the texture is. */
     uint64_t clut = 0;
     if (is_indexed(st->tex_fmt) && st->clut) {
@@ -399,7 +432,9 @@ static texture *get_texture(const psp_draw_state *st) {
         if (!e->checked_frame || h != e->data_hash || art != e->art) {
             e->data_hash = h;
             e->art = art;
+            const double from = g_frame_log ? now_seconds() : 0;
             decode(e, st);
+            if (g_frame_log) { g_taking += now_seconds() - from; g_taken++; }
         }
         e->checked_frame = g_frame;
     }
@@ -608,8 +643,8 @@ static void ge_draw(int prim, const psp_vertex *v, int count, const psp_draw_sta
         d->s.func = st->tex_func;
         d->s.talpha = st->tex_alpha;
         d->s.twice = st->tex_double;
-        d->s.uvscale[0] = 1.0f / (float)st->tex_w;
-        d->s.uvscale[1] = 1.0f / (float)st->tex_h;
+        d->s.uvscale[0] = 1.0f / (float)(tex == &g_copy.as ? tex->w : st->tex_w);
+        d->s.uvscale[1] = 1.0f / (float)(tex == &g_copy.as ? tex->h : st->tex_h);
         d->nearest_min = !st->tex_min_linear;
         d->nearest_mag = !st->tex_mag_linear;
         d->clamp_u = st->tex_clamp_u != 0;
@@ -622,6 +657,7 @@ static void ge_draw(int prim, const psp_vertex *v, int count, const psp_draw_sta
     const uint32_t what[6] = { (uint32_t)prim | (uint32_t)count << 8, tex ? st->tex_addr : 0, (uint32_t)st->tex_w << 16 | (uint32_t)st->tex_h,
                                d->blend, d->through, (uint32_t)d->depth };
     d->key = hash_bytes((const uint8_t *)what, sizeof what);
+    d->shows = tex ? tex->data_hash ^ tex->clut_hash : 0;
 }
 
 /* ---- matching two frames -------------------------------------------------- */
@@ -652,6 +688,28 @@ static float distance(const frame *a, const draw *da, const frame *b, const draw
     return most;
 }
 
+static int is_flat(const frame *f, const draw *d) {
+    const float w = f->v[d->first].pos[3];
+    for (int i = 1; i < d->count; i++) if (fabsf(f->v[d->first + i].pos[3] - w) > w * 1e-4f) return 0;
+    return 1;
+}
+
+/* Whether the camera is another now, and has not only moved: the scene's parts are then nowhere near where they were,
+ * or all of them went much further than in the frames before. A cut between two views that are much alike looks like a
+ * movement of 20 to 80 pixels out of nothing, and half of the scene would glide there while the rest is there already. */
+#define SWIFT 40.0f          /* pixels in a frame, on average: too fast to follow */
+#define SUDDEN 16.0f
+static int is_cut(int deep, int far, float moved, int parts) {
+    static float before[4];
+    const float mean = parts ? moved / (float)parts : 0;
+    float most = 0;
+    for (int i = 0; i < 4; i++) most = fmaxf(most, before[i]);
+    const int cut = far * 3 > deep || mean > SWIFT || (mean > SUDDEN && mean > most * 3);
+    memmove(before + 1, before, 3 * sizeof *before);
+    before[0] = cut && mean > most * 3 ? 0 : mean;
+    return cut;
+}
+
 static void match(frame *from, frame *to) {
     enum { BUCKETS = 4096 };
     static int head[BUCKETS], *next, *used, room;
@@ -661,45 +719,71 @@ static void match(frame *from, frame *to) {
         used = realloc(used, (size_t)room * sizeof *used);
         if (!next || !used) abort();
     }
-    memset(head, 0xFF, sizeof head);
     memset(used, 0, (size_t)from->count * sizeof *used);
-    for (int i = from->count; i--; ) {
-        const int b = (int)(from->draws[i].key % BUCKETS);
-        next[i] = head[b];
-        head[b] = i;
-    }
-    int deep = 0, far = 0;
-    for (int j = 0; j < to->count; j++) {
-        draw *d = &to->draws[j];
-        d->was = -1;
-        const float limit = d->through ? FAR_FLAT : FAR_DEEP;
-        /* Of the like ones, the nearest: in order for a model's parts, which come in the same order. */
-        float best = 1e9f, best_uv = 0, uv;
-        int which = -1, looked = 0;
-        for (int i = head[d->key % BUCKETS]; i >= 0 && looked < 48; i = next[i]) {
-            const draw *a = &from->draws[i];
-            if (used[i] || a->key != d->key || a->count != d->count) continue;
-            looked++;
-            const float gone = distance(from, a, to, d, &uv);
-            if (gone + uv < best + best_uv) { best = gone; best_uv = uv; which = i; }
-            if (!d->through) break;
+    for (int j = 0; j < to->count; j++) to->draws[j].was = -1;
+    int deep = 0, far = 0, parts = 0;
+    float moved = 0;
+    /* First by what they show: a list that moves on gives a row's place in memory to another. Then those that show
+     * something else now. */
+    for (int content = 1; content >= 0; content--) {
+        memset(head, 0xFF, sizeof head);
+        for (int i = from->count; i--; ) {
+            const int b = (int)((content ? from->draws[i].shows : from->draws[i].key) % BUCKETS);
+            next[i] = head[b];
+            head[b] = i;
         }
-        if (which < 0) continue;
-        used[which] = 1;
-        if (!d->through) { deep++; if (best > limit) far++; }
-        if (best > limit || (best_uv > FAR_UV && best > 1 && d->through)) continue;
-        d->was = from->draws[which].first;
-        d->was_uv = best_uv <= FAR_UV;
+        for (int j = 0; j < to->count; j++) {
+            draw *d = &to->draws[j];
+            /* The menus' are flat, whether they say so or not. */
+            const int flat = d->through || is_flat(to, d);
+            if (d->was >= 0 || (content && !(flat && d->shows))) continue;
+            const float limit = d->through ? FAR_FLAT : FAR_DEEP;
+            /* Of the like ones, the nearest: in order for a model's parts, which come in the same order. */
+            float best = 1e9f, best_uv = 0, uv;
+            int which = -1, looked = 0;
+            for (int i = head[(content ? d->shows : d->key) % BUCKETS]; i >= 0 && looked < 48; i = next[i]) {
+                const draw *a = &from->draws[i];
+                if (used[i] || a->count != d->count || a->through != d->through || a->blend != d->blend) continue;
+                if (content ? a->shows != d->shows : a->key != d->key) continue;
+                looked++;
+                const float gone = distance(from, a, to, d, &uv);
+                if (gone + uv < best + best_uv) { best = gone; best_uv = uv; which = i; }
+                if (!flat) break;
+            }
+            if (which < 0) continue;
+            if (content && (best > limit || best_uv > FAR_UV)) continue;
+            used[which] = 1;
+            if (!d->through) { deep++; if (best > limit) far++; }
+            if (best > limit || (best_uv > FAR_UV && best > 1 && d->through)) continue;
+            d->was = from->draws[which].first;
+            d->was_uv = best_uv <= FAR_UV;
+            if (!flat) { moved += best; parts++; }
+        }
     }
-    /* Another camera, not a movement. */
-    if (far * 3 > deep) for (int j = 0; j < to->count; j++) if (!to->draws[j].through) to->draws[j].was = -1;
+    if (is_cut(deep, far, moved, parts)) for (int j = 0; j < to->count; j++) if (!to->draws[j].through) to->draws[j].was = -1;
 }
 
 /* ---- handing a frame over ------------------------------------------------- */
 
+/* For tests/list.sh, MEGPOID_ROWS=<file>: every textured piece of every frame, where it is and where it is said to have been. */
+static FILE *g_row_log;
+static void log_rows(const frame *last, const frame *f) {
+    for (int i = 0; i < f->count; i++) {
+        const draw *d = &f->draws[i];
+        const vertex *a = &f->v[d->first], *b = &f->v[d->first + d->count - 1], *w = d->was >= 0 ? &last->v[d->was] : NULL;
+        float x0, y0, x1, y1, wx = 0, wy = 0;
+        if (!d->shows || d->through) continue;
+        screen_of(a, &x0, &y0);
+        screen_of(b, &x1, &y1);
+        if (w) screen_of(w, &wx, &wy);
+        fprintf(g_row_log, "%u %d %016llx %.2f %.2f %.2f %.2f %d %.2f\n", (unsigned)g_frame, i, (unsigned long long)d->shows, x0, y0, x1, y1, w != NULL, wy);
+    }
+}
+
 static void publish(frame *f) {
     static frame *last;
     if (last && last != f) match(last, f);
+    if (g_row_log) log_rows(last, f);
     const double now = now_seconds();
     pthread_mutex_lock(&g_lock);
     if (last && last != f) { frame_keep(last); frame_drop(f->from); f->from = last; }
@@ -750,9 +834,17 @@ static frame *from_memory(uint32_t addr, uint32_t stride, int fmt) {
 }
 
 static void ge_flip(uint32_t addr, uint32_t stride, int fmt) {
+    const double t0 = g_frame_log ? now_seconds() : 0;
     window_wait_shown();
-    tally_wait(g_art_must, ART_MUST);
-    tally_wait(g_art_urgent, ART_WAIT);
+    const double t1 = g_frame_log ? now_seconds() : 0;
+    const int moving = scroll_moving();
+    tally_wait(g_art_must, moving ? ART_MOVING : ART_MUST);
+    tally_wait(g_art_urgent, moving ? ART_MOVING : ART_WAIT);
+    if (g_frame_log) {
+        const double t2 = now_seconds();
+        fprintf(g_frame_log, "%.6f %.2f %.2f %.2f %d\n", t2, (t1 - t0) * 1e3, (t2 - t1) * 1e3, g_taking * 1e3, g_taken);
+        g_taking = g_taken = 0;
+    }
     target *t = find_target(addr);
     if (t && t->shown) { g_frame++; return; }    /* nothing new */
     if (t) {
@@ -882,6 +974,42 @@ static int draw_window(void *out, uint32_t *read, int w, int h, frame *f, float 
     return bad;
 }
 
+/* For psprecomp's ge.c: the GE's command to copy a part of a picture, with the last arguments of all the others. */
+void render_copy(const uint32_t *last, uint32_t arg) {
+    const uint32_t bytes = arg & 1 ? 4 : 2, stride = last[0xB3] & 0x7F8, to_stride = last[0xB5] & 0x7F8;
+    const uint32_t from = (last[0xB2] & 0xFFFFF0) | (last[0xB3] << 8 & 0xFF000000u), to = (last[0xB4] & 0xFFFFF0) | (last[0xB5] << 8 & 0xFF000000u);
+    const uint32_t x = last[0xEB] & 0x3FF, y = last[0xEB] >> 10 & 0x3FF, to_x = last[0xEC] & 0x3FF, to_y = last[0xEC] >> 10 & 0x3FF;
+    const uint32_t w = (last[0xEE] & 0x3FF) + 1, h = (last[0xEE] >> 10 & 0x3FF) + 1;
+    target *t = render_ready() && (from & 0x0F000000) == 0x04000000 ? find_target(from) : NULL;
+    if (!t) {
+        /* What is drawn is in the PSP's memory, or it was never drawn. */
+        for (uint32_t i = 0; i < h; i++) {
+            const uint8_t *a = psp_mem_ptr(from + ((y + i) * stride + x) * bytes, w * bytes);
+            uint8_t *b = psp_mem_ptr(to + ((to_y + i) * to_stride + to_x) * bytes, w * bytes);
+            if (a && b) memmove(b, a, w * bytes);
+        }
+        return;
+    }
+    forget_copy();
+    if (x || y || to_x || to_y || w != W || h != H) return;         /* the game copies whole pictures only */
+    gpu_picture p = { .w = W * COPY, .h = H * COPY, .tw = W * COPY, .th = H * COPY, .samples = 1, .view = { 0, 0, W * COPY, H * COPY } };
+    pthread_mutex_lock(&g_drawing);
+    frame *f = t->f;
+    const int had = f->buffer != NULL;
+    lay_out(&p, f, NULL, 1, now_seconds(), p.view, settings_get(SET_FILTER));
+    gpu_texture *drawn = gpu_draw_texture(&p);
+    if (!had && f->buffer) { gpu_vertices_free(f->buffer); f->buffer = NULL; }        /* more is drawn on it yet */
+    pthread_mutex_unlock(&g_drawing);
+    if (!drawn) return;
+    g_copy.addr = to;
+    g_copy.stride = to_stride;
+    g_copy.bytes = to_stride * H * bytes;
+    g_copy.under = under_copy();
+    g_copy.as = (texture){ .used = 1, .w = W, .h = H, .fmt = bytes == 4 ? PSP_TPSM_8888 : PSP_TPSM_565, .data_hash = 1, .picture = art_new(NULL) };
+    g_copy.as.picture->larger = COPY;
+    atomic_store(&g_copy.as.picture->better, drawn);
+}
+
 /* The frame for this moment, kept for the caller. */
 static frame *take(double when, float *t) {
     const int smooth = pace_between();
@@ -1004,6 +1132,8 @@ int render_open(struct SDL_Window *window, int hidden, int w, int h) {
     g_art_urgent = tally_new();
     g_art_must = tally_new();
     g_hidden = hidden;
+    if (getenv("MEGPOID_FRAMES")) g_frame_log = fopen(getenv("MEGPOID_FRAMES"), "w");
+    if (getenv("MEGPOID_ROWS")) g_row_log = fopen(getenv("MEGPOID_ROWS"), "w");
     if (getenv("MEGPOID_ICONS")) g_icon_log = fopen(getenv("MEGPOID_ICONS"), "w");
     render_resized(w, h);
     fprintf(stderr, "%s, %dx%d\n", g_device_name, w, h);

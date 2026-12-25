@@ -8,6 +8,7 @@
 #include "audio_file.h"
 #include "song.h"
 #include "state.h"
+#include "../port/port.h"
 
 #include <psprecomp/cpu.h>
 #include <psprecomp/hle.h>
@@ -47,8 +48,7 @@ typedef struct {
     int64_t next_frame;                   /* what the decoder is ready for, -1 after a jump */
     int16_t pcm[MAX_FRAME * 2];           /* the frame decoded last */
     int64_t pcm_frame;
-    int16_t *sound;                       /* a mod's song: all of it, decoded already */
-    int64_t sound_samples;
+    audio_sound *sound;                   /* a mod's song */
 } song;
 
 static song g_song[IDS];
@@ -69,7 +69,7 @@ static void close_song(song *s) {
     av_frame_free(&s->frame);
     free(s->file);
     free(s->have);
-    free(s->sound);
+    audio_sound_close(s->sound);
     memset(s, 0, sizeof *s);
 }
 
@@ -138,8 +138,8 @@ static uint32_t open_song(song *s, uint32_t buffer, uint32_t size) {
             song_sound w;
             memcpy(&w, c, sizeof w);
             w.path[sizeof w.path - 1] = 0;
-            s->sound = audio_file_read(w.path, w.start, w.seconds, &s->sound_samples);
-            if (!s->sound) fprintf(stderr, "atrac: cannot read %s\n", w.path);
+            audio_sound_close(s->sound);
+            s->sound = audio_file_start(w.path, w.start, w.seconds);
         }
         p += 8 + n + (n & 1);
     }
@@ -227,9 +227,7 @@ static void decode_frame(song *s, int64_t n) {
     memset(s->pcm, 0, sizeof s->pcm);
     s->pcm_frame = n;
     if (s->sound) {
-        const int64_t from = n * s->frame_samples - s->delay;     /* before the first sample there is silence */
-        for (int64_t i = from < 0 ? -from : 0; i < s->frame_samples && from + i < s->sound_samples; i++)
-            memcpy(s->pcm + i * 2, s->sound + (from + i) * 2, 4);
+        audio_sound_copy(s->sound, n * s->frame_samples - s->delay, s->frame_samples, s->pcm);     /* before the first sample there is silence */
         return;
     }
     s->packet->data = s->file + frame_at(s, n);
@@ -254,10 +252,22 @@ static int frame_ready(const song *s, int64_t n) {
     return at + s->frame_bytes <= s->file_size && seek_state(s, at, 0) >= at + s->frame_bytes;
 }
 
+/* What the next call gives. Meanwhile the game's other threads go on, among them the one that draws. */
+static song *wait_for_sound(song *s) {
+    audio_sound *const sound = s->sound;
+    const int64_t upto = (int64_t)s->at + 2 * s->frame_samples;
+    while (!audio_sound_ready(sound, upto)) {
+        if (psp_threadman_intr_disabled()) { sleep_seconds(0.0005); continue; }
+        psp_threadman_sleep_us(1000);
+        if (!s->used || s->sound != sound) { psp_ret(ERR_BAD_ID); return NULL; }
+    }
+    return s;
+}
+
 /* (id, out, samples given, ended, frames remaining) */
 static void hle_DecodeData(void) {
     song *s = song_arg();
-    if (!s) return;
+    if (!s || (s->sound && !(s = wait_for_sound(s)))) return;
     const uint32_t out = psp_arg(1), given = psp_arg(2), ended = psp_arg(3), left = psp_arg(4);
     const int looping = s->loop_start >= 0 && s->loops != 0;
     const uint32_t stop = looping ? (uint32_t)s->loop_end + 1 : s->total;

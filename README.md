@@ -501,6 +501,8 @@ Environment variables, all optional:
 | `MEGPOID_SONG="<difficulty> [song]"` | Plays a song by itself, once the main menu is reached. The difficulty is 1 to 4 |
 | `MEGPOID_HZ=144` | As if the display had that rate |
 | `MEGPOID_ICONS=<file>` | Writes where each note is in each picture, for `tests/notes.py` |
+| `MEGPOID_ROWS=<file>`, `MEGPOID_FRAMES=<file>` | Write where each piece of a picture is and was, and when each frame was ready, for `tests/list.py` |
+| `MEGPOID_MOMENTS="<folder> 1"` | Saves the picture at every second of the song's music, to compare with a PSP's at the same moments |
 | `MEGPOID_RENDERER=software` | The CPU renderer, at 480x272 |
 | `MEGPOID_LANG=en` or `ja` | The language to start in |
 | `MEGPOID_LOCALE=ja` | As if the system were in that language, for a first start |
@@ -526,7 +528,8 @@ PSP.
 psprecomp itself is not modified. Where it falls short for this game, the host replaces a firmware
 call (`firmware.c`, `atrac.c`, `screen.c`), the sound mixer (`sas.c`) or the renderer (`render.c`,
 `render_soft.c`), or makes a thread that never waits give way (`preempt.c`). `CMakeLists.txt`
-lengthens its movie queue. The PSP's on-screen keyboard is `osk.c`, its dialogs for saving and loading are
+lengthens its movie queue, gives its GE the command that copies a picture, and puts `vtfm.c` before one of its vector
+instructions, which had the matrix the wrong way round. The PSP's on-screen keyboard is `osk.c`, its dialogs for saving and loading are
 `save.c` and `dialog.c`, and `list.c` keeps the song list quick.
 
 Online play replaces the game's own, which was made for two PSPs in one room and gives up on a slow
@@ -537,7 +540,8 @@ VS is `versus.c`, with its rules in `match.c`, its pages in `lobby.c` and the ot
 `welcome.c` has the first start. `pace.c` keeps the frame rate. `stage.c` starts and ends songs for it, and for `bench.c`, which finds the best graphics settings.
 
 `render.c` decides what is drawn and `gpu.h` is what it asks of a graphics system: `gpu_metal.m`,
-`gpu_d3d11.c`, or `gpu_sdl.c` for Vulkan. `src/port` has the rest of what differs between systems, and `touch.c`
+`gpu_d3d11.c`, or `gpu_sdl.c` for Vulkan. The screens on some stages show the stage: the game copies its picture for
+them, and `render.c` draws that once more into a texture. `src/port` has the rest of what differs between systems, and `touch.c`
 the buttons on a phone's screen.
 
 The consoles are too slow for C made from the game, so `console/to_arm.py` and `console/to_ee.py` turn its program
@@ -566,8 +570,9 @@ The menu text and buttons are redrawn while the game runs (`art.c`), with the M 
 
     tests/smoke.sh        recompiles, builds and runs a small made-up program; needs no game files
     tests/host.sh         controllers, remapping, typed text, the rules of VS, online play over a bad connection, data files,
-                          archives, the online ranking's lines, and all models through glTF and back
+                          archives, the online ranking's lines, the camera's vector instruction, and all models through glTF and back
     tests/notes.sh        plays a song at several frame rates at once and measures how evenly the notes move; needs a saved game
+    tests/list.sh         scrolls through the song list in several ways at once and checks that no row jumps and no frame is late; needs a saved game
     (cd server && npm test)   the server of the online ranking, on this computer
     tests/sas.sh          checks the sound mixer: samples, pitch, envelopes, noise, reverb
     tests/vfpu_runs.py    compares the consoles' vector code with psprecomp's; needs console/to_ee.py to have run

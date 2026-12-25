@@ -373,8 +373,10 @@ static void encode_flat(id<MTLRenderCommandEncoder> e, id<MTLTexture> t, const f
     [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 }
 
-static void encode(id<MTLCommandBuffer> c, id<MTLTexture> out, const gpu_picture *q) {
-    static id<MTLTexture> many, depth, middle;
+/* `aside`: for a texture. It has targets of its own, as its size is another than the window's. */
+static void encode(id<MTLCommandBuffer> c, id<MTLTexture> out, const gpu_picture *q, int aside) {
+    static id<MTLTexture> manys[2], depths[2], middle;
+    id<MTLTexture> many = manys[aside], depth = depths[aside];
     const int tw = q->tw, th = q->th, samples = q->samples;
     if (!q->between) middle = nil;
     else if ((int)middle.width != tw || (int)middle.height != th) middle = target_texture(MTLPixelFormatBGRA8Unorm, tw, th, 1, MTLStorageModePrivate);
@@ -382,6 +384,9 @@ static void encode(id<MTLCommandBuffer> c, id<MTLTexture> out, const gpu_picture
     if (samples == 1) many = nil;
     else if ((int)many.width != tw || (int)many.height != th || (int)many.sampleCount != samples) many = target_texture(MTLPixelFormatBGRA8Unorm, tw, th, samples, passing());
     if ((int)depth.width != tw || (int)depth.height != th || (int)depth.sampleCount != samples) depth = target_texture(MTLPixelFormatDepth32Float, tw, th, samples, passing());
+
+    manys[aside] = many;
+    depths[aside] = depth;
 
     MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
     p.colorAttachments[0].texture = samples > 1 ? many : to;
@@ -425,7 +430,7 @@ int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
         const NSUInteger w = (NSUInteger)p->w, h = (NSUInteger)p->h;
         if (off.width != w || off.height != h) off = target_texture(MTLPixelFormatBGRA8Unorm, p->w, p->h, 1, MTLStorageModeShared);
         id<MTLCommandBuffer> c = commands();
-        encode(c, off, p);
+        encode(c, off, p, 0);
         [c commit];
         [c waitUntilCompleted];
         if (!read) return 0;
@@ -435,10 +440,29 @@ int gpu_draw_off(const gpu_picture *p, uint32_t *read) {
     }
 }
 
+gpu_texture *gpu_draw_texture(const gpu_picture *p) {
+    @autoreleasepool {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:(NSUInteger)p->w height:(NSUInteger)p->h mipmapped:YES];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        d.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> t = [g_device newTextureWithDescriptor:d];
+        gpu_texture *g = t ? malloc(sizeof *g) : NULL;
+        if (!g) return NULL;
+        id<MTLCommandBuffer> c = commands();
+        encode(c, t, p, 1);
+        id<MTLBlitCommandEncoder> b = [c blitCommandEncoder];
+        [b generateMipmapsForTexture:t];
+        [b endEncoding];
+        [c commit];
+        g->t = CFBridgingRetain(t);
+        return g;
+    }
+}
+
 void gpu_draw_window(const gpu_picture *p, void *out) {
     id<CAMetalDrawable> d = (__bridge id<CAMetalDrawable>)out;
     id<MTLCommandBuffer> c = commands();
-    encode(c, d.texture, p);
+    encode(c, d.texture, p, 0);
     [c presentDrawable:d];
     [c commit];
 }

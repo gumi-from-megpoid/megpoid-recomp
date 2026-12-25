@@ -6,6 +6,11 @@
 #include "sjis_table.h"
 
 #include <SDL3/SDL.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -303,6 +308,23 @@ void thread_urgent(const char *name) {
 #else
     (void)name;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+#endif
+}
+
+/* Apple's systems let what sleeps wake up to 6 ms late, to save power, and a frame then misses its picture. Not so for
+ * a thread that says what it needs: here up to 5 ms of every 16. */
+void thread_punctual(void) {
+#ifdef __APPLE__
+    static _Thread_local int done;
+    if (done) return;
+    done = 1;
+    mach_timebase_info_data_t base;
+    mach_timebase_info(&base);
+    const double ms = 1e6 * base.denom / base.numer;
+    thread_time_constraint_policy_data_t p = { (uint32_t)(16.6 * ms), (uint32_t)(5 * ms), (uint32_t)(10 * ms), 1 };
+    const mach_port_t me = mach_thread_self();
+    thread_policy_set(me, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&p, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    mach_port_deallocate(mach_task_self(), me);
 #endif
 }
 

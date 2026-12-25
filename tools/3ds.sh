@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 GAME=build/game/prepared.elf
 [ -f "$GAME" ] || { echo "3ds.sh: build the game for this computer first (tools/build.sh)"; exit 1; }
-[ build/console/arm/game.s -nt console/to_arm.py ] && [ build/console/arm/game.s -nt "$GAME" ] && [ build/console/arm/game.s -nt console/allegrex.py ] || python3 -I console/to_arm.py "$GAME" build/console/arm
+[ build/console/arm/game.s -nt console/to_arm.py ] && [ build/console/arm/game.s -nt "$GAME" ] && [ build/console/arm/game.s -nt console/allegrex.py ] && [ build/console/arm/game.s -nt console/vfpu_runs.py ] || python3 -I console/to_arm.py "$GAME" build/console/arm
 console/headers.sh
 mkdir -p build/console/3ds
 console/tools/lower_art.sh

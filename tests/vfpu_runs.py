@@ -53,5 +53,6 @@ int main(void) {
     return bad != 0;
 }""".replace("%%", "%").replace("{ %s }", "{ " + ", ".join(str(at.get(i, 0)) for i in range(32)) + " }"))
 open(O + "/t.c", "w").write("\n".join(c))
-subprocess.run(["cc", "-O1", "-w", "-ffp-contract=off", "-I" + O, O + "/t.c", "third_party/psprecomp/src/vfpu.c", "-o", O + "/t", "-lm"], check=True)
+subprocess.run(["cc", "-O1", "-w", "-ffp-contract=off", "-I" + O, "-Dpsp_vtfm=toolkit_vtfm", "-c", "third_party/psprecomp/src/vfpu.c", "-o", O + "/vfpu.o"], check=True)     # as CMakeLists.txt does
+subprocess.run(["cc", "-O1", "-w", "-ffp-contract=off", "-I" + O, O + "/t.c", O + "/vfpu.o", "src/host/vtfm.c", "-o", O + "/t", "-lm"], check=True)
 raise SystemExit(subprocess.run([O + "/t"]).returncode)

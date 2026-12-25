@@ -9,7 +9,7 @@ G=build/console/ee; O=build/console/ps2/obj${SCRIPT:+-script}${TRACE:+-trace}${M
 CC=mips64r5900el-ps2-elf-gcc P=third_party/psprecomp/src
 console/headers.sh
 console/tools/pictures.sh
-if [ ! -f $G/game.s ] || [ console/to_ee.py -nt $G/game.s ] || [ console/allegrex.py -nt $G/game.s ] || [ build/game/prepared.elf -nt $G/game.s ]; then python3 console/to_ee.py build/game/prepared.elf build/game/EBOOT.elf $G; fi
+if [ ! -f $G/game.s ] || [ console/to_ee.py -nt $G/game.s ] || [ console/allegrex.py -nt $G/game.s ] || [ console/vfpu_runs.py -nt $G/game.s ] || [ build/game/prepared.elf -nt $G/game.s ]; then python3 console/to_ee.py build/game/prepared.elf build/game/EBOOT.elf $G; fi
 [ build/console/ps2/game.o -nt $G/game.s ] || (cd $G && $CC -c game.s -o ../ps2/game.o)
 python3 console/ps2/vu.py > "$O/draw.vsm" && dvp-as -o "$O/draw.o" "$O/draw.vsm"
 python3 console/ps2/audio_first.py "$PS2SDK/iop/irx/audsrv.irx" "$O/audsrv.irx"

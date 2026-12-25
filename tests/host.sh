@@ -22,6 +22,9 @@ build knock_test tests/knock_test.c src/port/net.c src/port/crypt.c $PORT
 build scores_test tests/scores_test.c src/host/scores_text.c $PORT
 build port_test tests/port_test.c src/port/crypt.c $PORT
 build match_test tests/match_test.c src/host/match.c src/host/bench_steps.c
+clang -c -std=gnu11 -O1 -Ithird_party/psprecomp/include -Dpsp_vtfm=toolkit_vtfm third_party/psprecomp/src/vfpu.c -o "$OUT/vfpu.o"
+build vtfm_test tests/vtfm_test.c src/host/vtfm.c "$OUT/vfpu.o" -Ithird_party/psprecomp/include
+"$OUT/vtfm_test"
 "$OUT/match_test"
 "$OUT/port_test"
 "$OUT/scores_test"

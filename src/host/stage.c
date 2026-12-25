@@ -4,6 +4,7 @@
 #include "pace.h"
 #include "ranks.h"
 #include "scores.h"
+#include "screen.h"
 #include "unlock.h"
 #include "versus.h"
 #include "welcome.h"
@@ -213,6 +214,27 @@ int stage_on_frame(void) {
 
 /* ---- the song ------------------------------------------------------------- */
 
+/* For tests: MEGPOID_MOMENTS="<folder> <seconds>" saves a picture there every so many seconds of the music. */
+#define MUSIC (0x1B24u + 0x170u)    /* in the rhythm game's object, in milliseconds */
+static void save_moments(void) {
+    static char dir[1024];
+    static double every, next;
+    static int begun;
+    if (!begun) {
+        const char *what = getenv("MEGPOID_MOMENTS");
+        begun = 1;
+        if (what && sscanf(what, "%1023s %lf", dir, &every) == 2) next = every;
+    }
+    if (every <= 0 || g.step != STAGE_PLAYING || !g.rhythm) return;
+    const double now = psp_bits_to_f32(psp_read32(g.rhythm + MUSIC)) / 1000.0;
+    if (now < next) return;
+    char path[1100];
+    snprintf(path, sizeof path, "%s/%07.3f.ppm", dir, next);
+    screen_save(path);
+    fprintf(stderr, "moment: %.3f at %.4f\n", next, now);
+    while (next <= now) next += every;
+}
+
 static void fade_out(void) {
     call(FADE_SOUND, FADED_BY, 0, 1);
     call(FADE_WHITE, 0xFFFFFF, 0, 1);
@@ -243,7 +265,7 @@ int stage_on_song(void) {
         if (g.step == STAGE_GOING) g.step = STAGE_READY;
         return !g.go;
     }
-    if (step == STEP_PLAYING) g.step = STAGE_PLAYING;
+    if (step == STEP_PLAYING) { g.step = STAGE_PLAYING; save_moments(); }
     else if (step == STEP_RESULT) {
         fade_out();
         psp_write32(scene + SCENE_STEP, STEP_LEAVING);

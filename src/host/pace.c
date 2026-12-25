@@ -101,6 +101,7 @@ static double next_refresh(double now, double *which) {
 }
 
 void pace_wait(void) {
+    thread_punctual();
     const double until = next_refresh(now_seconds(), NULL);
     for (double left; (left = until - now_seconds()) > 0; ) psp_threadman_sleep_us((uint64_t)(left * 1e6) + 1);
 }

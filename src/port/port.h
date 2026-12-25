@@ -57,6 +57,7 @@ int    tally_wait(tally *t, double seconds);    /* 0 if all are done; negative s
 void   share_out(int n, void (*job)(void *, int), void *arg);
 int    processors(void);
 void   thread_urgent(const char *name);         /* this one draws, or answers others: wake it on time */
+void   thread_punctual(void);                    /* this one sleeps until a moment that counts, again and again */
 
 /* ---- files ---- */
 
