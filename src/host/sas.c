@@ -6,6 +6,7 @@
  * packed envelope and reverb are publicly documented (psx-spx, "SPU"); those descriptions and the
  * register values given there are what this follows. */
 #include "psprecomp/hle.h"
+#include "diva_note_sound.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,7 @@ enum { PH_ATTACK, PH_DECAY, PH_SUSTAIN, PH_RELEASE, PH_OFF };
 enum { LINEAR_UP, LINEAR_DOWN, BENT, CURVE_DOWN, CURVE_UP, DIRECT };
 
 typedef struct {
-    int source, on, paused, end;
+    int source, on, paused, end, diva;
     uint32_t addr, size, pos, loop_pos;   /* ADPCM in bytes, samples in samples */
     int loop;                             /* ADPCM: whether; samples: from where, or -1 */
     int last;                             /* nothing follows the present block */
@@ -40,6 +41,18 @@ typedef struct {
 static voice g_v[VOICES];
 static uint32_t g_grain = 256, g_voices = VOICES, g_mode;
 static uint64_t g_frames, g_nonzero;
+static uint64_t g_note_hash;
+static uint32_t g_note_bytes;
+static int g_diva_enabled;
+
+static uint64_t sas_hash(const void *p, uint32_t n) {
+    uint64_t h = 0xCBF29CE484222325u;
+    for (const uint8_t *b = p; n--; b++) h = (h ^ *b) * 0x100000001B3u;
+    return h;
+}
+
+void sas_set_note_sound(uint64_t hash, uint32_t bytes) { g_note_hash = hash; g_note_bytes = bytes; }
+void sas_set_diva_sound(int on) { g_diva_enabled = on != 0; }
 
 static int clamp16(int64_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int)v; }
 
@@ -169,8 +182,9 @@ static void shared_forget(void) { for (int i = 0; i < SHARED; i++) g_shared[i].f
 
 static int adpcm_block(voice *v) {
     static const int F0[5] = { 0, 60, 115, 98, 122 }, F1[5] = { 0, 0, -52, -55, -60 };
-    if (v->last || v->pos + 16 > v->size) return 0;
-    const uint8_t *b = psp_mem_ptr(v->addr + v->pos, 16);
+    const uint32_t src_size = v->diva ? DIVA_NOTE_SOUND_BYTES : v->size;
+    if (v->last || v->pos + 16 > src_size) return 0;
+    const uint8_t *b = v->diva ? (DIVA_NOTE_SOUND + v->pos) : psp_mem_ptr(v->addr + v->pos, 16);
     if (!b || b[1] == 7) return 0;            /* 7 closes the data and holds none */
     const int shift = b[0] & 15, filter = b[0] >> 4 > 4 ? 0 : b[0] >> 4;
     if (b[1] & 4) v->loop_pos = v->pos;
@@ -423,6 +437,11 @@ static void hle_CoreWithMix(void) {
 static void source(voice *v, int kind, uint32_t addr, uint32_t size, int loop) {
     v->source = kind; v->addr = addr; v->size = size; v->loop = loop;
     v->pos = v->loop_pos = 0;
+    v->diva = 0;
+    if (kind == SRC_ADPCM && g_diva_enabled && g_note_bytes && size + 64 >= g_note_bytes && size <= g_note_bytes + 64) {
+        const uint8_t *p = psp_mem_ptr(addr, g_note_bytes);
+        if (p && sas_hash(p, g_note_bytes) == g_note_hash) v->diva = 1;
+    }
 }
 static void hle_SetVoice(void) { voice *v = asked(); if (v) source(v, SRC_ADPCM, psp_arg(2), psp_arg(3), (int)psp_arg(4)); }
 static void hle_SetVoicePCM(void) { voice *v = asked(); if (v) source(v, SRC_PCM, psp_arg(2), psp_arg(3), (int)psp_arg(4)); }

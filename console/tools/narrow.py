@@ -10,4 +10,5 @@ for key, word, size in (("450fbc266b16805e", "Select", 36), ("296c7e0a62fbdae8",
     assert text.count(was) == 1, key
     text = text.replace(was, f"{key}\t{{{size}}}{word}\n")
 os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
-Path(sys.argv[2]).write_text(text, encoding="utf-8", newline="\n")
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as out:
+    out.write(text)

@@ -26,6 +26,13 @@ for SYSTEM; do
         "$ROOT/console/tools/disc.sh" "$USB/disc"
         "$ROOT/console/ps2/iso.sh" "$USB/$NAME.elf" "$USB/disc" "$TO/$NAME.iso"
         cp "$ROOT/platform/ps2/README.txt" "$TO/README.txt" ;;
+    ps3)    # homebrew game folder structure for /dev_hdd0/game/MEGP06226
+        "$ROOT/console/ps3/build.sh"
+        GAME="$TO/MEGP06226/USRDIR"
+        mkdir -p "$GAME/ms"
+        cp "$ROOT/build/console/ps3/EBOOT.BIN" "$GAME/EBOOT.BIN"
+        "$ROOT/console/tools/disc.sh" "$GAME/disc"
+        cp "$ROOT/platform/ps3/README.txt" "$TO/README.txt" ;;
     mac-*)
         rsync -a --delete --exclude Contents/Resources/game "$FROM/$NAME.app" "$TO/"
         "$ROOT/tools/game_files.sh" "$TO/$NAME.app/Contents/Resources"

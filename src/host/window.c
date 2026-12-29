@@ -152,7 +152,9 @@ static void show_software(int w, int h) {
     SDL_SetRenderDrawColor(g_renderer, 0, 0, 0, 255);
     SDL_RenderClear(g_renderer);
     if (screen_read(px) == 0) {
-        const int fill = settings_get(SET_ASPECT), fw = fill ? w : SDL_min(w, h * W / H), fh = fill ? h : SDL_min(h, w * H / W);
+        const int aspect = settings_get(SET_ASPECT);
+        const int fw = aspect == 1 ? w : aspect == 2 ? SDL_min(w, h * 4 / 3) : SDL_min(w, h * W / H);
+        const int fh = aspect == 1 ? h : aspect == 2 ? SDL_min(h, w * 3 / 4) : SDL_min(h, w * H / W);
         const SDL_FRect to = { (float)((w - fw) / 2), (float)((h - fh) / 2), (float)fw, (float)fh };
         SDL_UpdateTexture(g_texture, NULL, px, W * 4);
         SDL_RenderTexture(g_renderer, g_texture, NULL, &to);

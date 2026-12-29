@@ -110,7 +110,17 @@ static void read_voices(void *arg) {
         }
         free(d);
     }
-    if (a) archive_close(a);
+    if (a) {
+        size_t nsize = 0;
+        uint8_t *nd = archive_get(a, "SOUND/SE/PSP/SE021.VAG", &nsize);
+        if (nd && nsize > VAG_HEADER && !memcmp(nd, "VAGp", 4)) {
+            extern void sas_set_note_sound(uint64_t hash, uint32_t bytes);
+            const uint32_t nb = (uint32_t)(nsize - VAG_HEADER);
+            sas_set_note_sound(text_hash(nd + VAG_HEADER, nb), nb);
+        }
+        free(nd);
+        archive_close(a);
+    }
     free(dir);
     atomic_store(&g_voices, n);
     fprintf(stderr, "captions: %d voices\n", n);

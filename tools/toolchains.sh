@@ -65,6 +65,9 @@ for PART; do
             hdiutil attach -quiet -nobrowse -readonly -mountpoint "$M" "$T/dl/Play.dmg"
             cp -R "$M/Play.app" "$T/play/"; hdiutil detach -quiet "$M"
         } ;;
+    ps3)
+        machine
+        limactl shell --workdir / megpoid -- nerdctl pull -q ps3dev/psl1ght ;;
     *) echo "toolchains.sh: no part \"$PART\""; exit 2 ;;
     esac
     echo "$PART: there"

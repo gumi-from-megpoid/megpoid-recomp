@@ -6,6 +6,7 @@
 #include "welcome.h"
 
 #include <psprecomp/hle.h>
+#include <psprecomp/mem.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -78,6 +79,21 @@ static void on_event(int event) {
         dialog_tell(en ? "Save" : "セーブ", en ? "Could not save. Check the free disk space." : "セーブできませんでした。ディスクの空き容量を確認してください。");
         break;
     }
+}
+
+#define GAME_PTR 0x08C916A0u
+#define SAVE_FLAG 0x1150u
+#define SAVE_STATE 0x1AE0u
+
+void save_autosave(void) {
+    const uint32_t game = psp_read32(GAME_PTR);
+    if (!game || !psp_mem_ptr(game, 0x1B00)) return;
+    /* Do not interrupt an in-flight save/load operation. */
+    const uint32_t state = psp_read32(game + SAVE_STATE);
+    if (state == 2) return;
+    g_asked = 0;
+    psp_write32(game + SAVE_FLAG, 1);
+    psp_write32(game + SAVE_STATE, 2);
 }
 
 void save_start(void) { psp_savedata_set_event_handler(on_event); }

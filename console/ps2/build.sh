@@ -9,6 +9,7 @@ G=build/console/ee; O=build/console/ps2/obj${SCRIPT:+-script}${TRACE:+-trace}${M
 CC=mips64r5900el-ps2-elf-gcc P=third_party/psprecomp/src
 console/headers.sh
 console/tools/pictures.sh
+python3 console/tools/ps2_icon.py build/console/ps2
 if [ ! -f $G/game.s ] || [ console/to_ee.py -nt $G/game.s ] || [ console/allegrex.py -nt $G/game.s ] || [ console/vfpu_runs.py -nt $G/game.s ] || [ build/game/prepared.elf -nt $G/game.s ]; then python3 console/to_ee.py build/game/prepared.elf build/game/EBOOT.elf $G; fi
 [ build/console/ps2/game.o -nt $G/game.s ] || (cd $G && $CC -c game.s -o ../ps2/game.o)
 python3 console/ps2/vu.py > "$O/draw.vsm" && dvp-as -o "$O/draw.o" "$O/draw.vsm"
@@ -17,7 +18,7 @@ python3 console/ps2/audio_first.py "$PS2SDK/iop/irx/audsrv.irx" "$O/audsrv.irx"
     I=$PS2SDK/iop/irx/$m.irx; [ $m != audsrv ] || I=$O/audsrv.irx
     printf '\t.balign 16\n\t.globl %s_irx, %s_irx_end\n%s_irx: .incbin "%s"\n%s_irx_end: .byte 0\n' $m $m $m "$I" $m; done; } > "$O/irx.s"
 $CC -c "$O/irx.s" -o "$O/irx.o"
-F="-O2 -g -G0 -D_EE -DPSPRECOMP_REAL_THREADS=1 -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -Wno-format -Wno-missing-field-initializers ${SCRIPT:+-DSCRIPT} ${TRACE:+-DTRACE} ${MC:+-DMC} ${PROFILE:+-DPROFILE=$PROFILE} ${SOUND:+-DSOUND=$SOUND} ${MORE:-} -Ibuild/console/include -Ibuild/console/english -Iconsole/rt -I$G -Isrc/host -I$PS2SDK/ee/include -I$PS2SDK/common/include -I$PS2SDK/ports/include -I$P/hle"
+F="-O2 -g -G0 -D_EE -DPSPRECOMP_REAL_THREADS=1 -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter -Wno-format -Wno-missing-field-initializers ${SCRIPT:+-DSCRIPT} ${TRACE:+-DTRACE} ${MC:+-DMC} ${PROFILE:+-DPROFILE=$PROFILE} ${SOUND:+-DSOUND=$SOUND} ${MORE:-} -Ibuild/console/include -Ibuild/console/english -Ibuild/console/ps2 -Iconsole/rt -I$G -Isrc/host -I$PS2SDK/ee/include -I$PS2SDK/common/include -I$PS2SDK/ports/include -I$P/hle"
 $CC -c console/ee/bridge.s -o "$O/bridge.o"
 $CC -c build/console/english/pictures.s -o "$O/pictures.o"
 # the pictures of the saves in its list are 1.2 MB, for more of them than the game makes: here a few will do

@@ -140,8 +140,8 @@ static void save(void) {
     FILE *f = fopen(part, "w");
     if (!f) return;
     for (int i = 0; i < g_count; i++) if (score_write(&g_kept[i], line, sizeof line)) fputs(line, f);
-    const int bad = ferror(f);
-    if (fclose(f) != 0 || bad || rename(part, path) != 0) fprintf(stderr, "scores: cannot save %s\n", path);
+    const int bad = fflush(f) != 0 || ferror(f);
+    if (fclose(f) != 0 || bad || replace_file(part, path) != 0) fprintf(stderr, "scores: cannot save %s\n", path);
 }
 
 static void drop(uint32_t song, int level, int up_to) {

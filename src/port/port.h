@@ -64,6 +64,8 @@ void   thread_punctual(void);                    /* this one sleeps until a mome
 int   make_dir(const char *path);
 /* A copy that takes no room where the file system can do that. 0 if it worked. */
 int   copy_file(const char *from, const char *to);
+/* Moves `from` over `to`, replacing `to` atomically on POSIX and Windows. 0 if it worked. */
+int   replace_file(const char *from, const char *to);
 /* `to` stands for `from`: a link, or a copy where there are none. */
 int   link_file(const char *from, const char *to);
 int   full_path(const char *path, char *out, size_t size);              /* 0 if it exists */

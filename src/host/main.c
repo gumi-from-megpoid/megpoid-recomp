@@ -31,6 +31,7 @@
 #include "scores.h"
 #include "settings.h"
 #include "text.h"
+#include "updater.h"
 #include "window.h"
 #include "../port/net.h"
 #include "../port/port.h"
@@ -267,6 +268,7 @@ int main(int argc, char **argv) {
     audio_start();
     discord_start();
     scores_start();
+    updater_start();
 
     pthread_t guest;
     pthread_attr_t attr;

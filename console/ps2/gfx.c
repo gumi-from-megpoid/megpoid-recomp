@@ -21,7 +21,7 @@
 #define DEPTH_AT 72
 #define SHOW_AT (DEPTH_AT + 40)
 #define SHOW_H (gfx_wide ? 448u : 340u)     /* on a screen of 4:3 there is a border above and below */
-#define SHOW_PAGES ((SHOW_H + 31) / 32 * 8)
+#define SHOW_PAGES ((448u + 31) / 32 * 8)   /* enough for both 4:3 and 16:9 so toggling live never collides */
 #define CLUTS 64
 #define MOST_PAGES 512u
 static uint32_t g_clut_at, g_tex_at, g_tex_pages;
@@ -1215,6 +1215,10 @@ void gfx_flip(uint32_t addr, uint32_t stride, int format) {
 
 void gfx_idle(void) { while (!(GS_CSR & 2) || D1_CHCR & 0x100) {} }
 int gfx_wide;
+void gfx_set_wide(int wide) {
+    gfx_wide = wide != 0;
+    REG64(0x120000A0) = 716u | (50u + (448 - SHOW_H) / 2) << 12 | 4u << 23 | 2399ull << 32 | (uint64_t)(SHOW_H - 1) << 44;     /* DISPLAY2 */
+}
 int gfx_init(void) {
     g_clut_at = SHOW_AT + 2 * SHOW_PAGES;
     g_tex_at = g_clut_at + 8;

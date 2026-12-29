@@ -4,6 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include "gpu.h"
+#include "ftshader.h"
+#include "ft_metal.h"
 #include "pace.h"
 #include "settings.h"
 #include "window.h"
@@ -163,6 +165,8 @@ struct gpu_vertices { CFTypeRef b; };
 static id<MTLDevice> g_device;
 static id<MTLCommandQueue> g_queue;
 static id<MTLLibrary> g_library;
+static id<MTLLibrary> g_ft_library;
+static id<MTLTexture> g_ft_white1, g_ft_stage;
 static CAMetalLayer *g_layer;
 
 uint64_t gpu_window_flags(void) { return SDL_WINDOW_METAL; }
@@ -178,6 +182,22 @@ int gpu_open(SDL_Window *window, int hidden, char *name, int size) {
         if (error) fprintf(stderr, "metal: %s\n", error.localizedDescription.UTF8String);
         if (view) SDL_Metal_DestroyView(view);
         return -1;
+    }
+    g_ft_library = [g_device newLibraryWithSource:FT_SHADER options:nil error:&error];
+    if (!g_ft_library && error) fprintf(stderr, "metal: ft shader compile failed: %s\n", error.localizedDescription.UTF8String);
+    if (g_ft_library) {
+        MTLTextureDescriptor *wd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+        wd.usage = MTLTextureUsageShaderRead;
+        wd.storageMode = MTLStorageModeShared;
+        g_ft_white1 = [g_device newTextureWithDescriptor:wd];
+        const uint32_t wpx = 0xFFFFFFFFu;
+        [g_ft_white1 replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&wpx bytesPerRow:4];
+        MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:YES];
+        sd.usage = MTLTextureUsageShaderRead;
+        sd.storageMode = MTLStorageModeShared;
+        g_ft_stage = [g_device newTextureWithDescriptor:sd];
+        const uint32_t spx = 0x80202020u;
+        [g_ft_stage replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&spx bytesPerRow:4];
     }
     snprintf(name, (size_t)size, "Metal, %s", g_device.name.UTF8String);
     g_queue = [g_device newCommandQueue];
@@ -373,8 +393,235 @@ static void encode_flat(id<MTLRenderCommandEncoder> e, id<MTLTexture> t, const f
     [e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
 }
 
+static id<MTLRenderPipelineState> ft_surface_pipeline(const gpu_draw *d) {
+    static NSMutableDictionary<NSNumber *, id<MTLRenderPipelineState>> *made;
+    if (!made) made = [NSMutableDictionary new];
+    const uint64_t key = d->blend | (uint64_t)d->look << 32;
+    id<MTLRenderPipelineState> p = made[@(key)];
+    if (p) return p;
+    MTLFunctionConstantValues *c = [MTLFunctionConstantValues new];
+    const bool on[3] = { d->look != LOOK_PLAIN, d->look == LOOK_SMOOTH, d->look >= LOOK_PIECE };
+    [c setConstantValues:on type:MTLDataTypeBool withRange:NSMakeRange(0, 3)];
+    NSError *error = nil;
+    MTLRenderPipelineDescriptor *r = [MTLRenderPipelineDescriptor new];
+    r.vertexFunction = [g_ft_library newFunctionWithName:@"ft_vertex"];
+    r.fragmentFunction = [g_ft_library newFunctionWithName:@"ft_fragment" constantValues:c error:&error];
+    r.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    r.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    r.colorAttachments[0].writeMask = (d->blend & BLEND_RGB ? MTLColorWriteMaskRed | MTLColorWriteMaskGreen | MTLColorWriteMaskBlue : 0) | (d->blend & BLEND_ALPHA ? MTLColorWriteMaskAlpha : 0);
+    r.colorAttachments[1].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    r.colorAttachments[1].writeMask = MTLColorWriteMaskAll;
+    if (d->blend & BLEND_ON) {
+        static const MTLBlendFactor SRC[12] = {
+            MTLBlendFactorDestinationColor, MTLBlendFactorOneMinusDestinationColor, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha,
+            MTLBlendFactorDestinationAlpha, MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha,
+            MTLBlendFactorDestinationAlpha, MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorOne, MTLBlendFactorBlendColor };
+        static const MTLBlendFactor DST[11] = {
+            MTLBlendFactorSourceColor, MTLBlendFactorOneMinusSourceColor, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha,
+            MTLBlendFactorDestinationAlpha, MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha,
+            MTLBlendFactorDestinationAlpha, MTLBlendFactorOneMinusDestinationAlpha, MTLBlendFactorBlendColor };
+        static const MTLBlendOperation OP[6] = { MTLBlendOperationAdd, MTLBlendOperationSubtract, MTLBlendOperationReverseSubtract,
+                                                 MTLBlendOperationMin, MTLBlendOperationMax, MTLBlendOperationAdd };
+        r.colorAttachments[0].blendingEnabled = YES;
+        r.colorAttachments[0].sourceRGBBlendFactor = SRC[d->blend >> 4 & 15];
+        r.colorAttachments[0].destinationRGBBlendFactor = DST[d->blend >> 8 & 15];
+        r.colorAttachments[0].rgbBlendOperation = OP[d->blend >> 12 & 15];
+        r.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+        r.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorZero;
+    }
+    p = r.fragmentFunction ? [g_device newRenderPipelineStateWithDescriptor:r error:&error] : nil;
+    if (!p) { fprintf(stderr, "metal: ft pipeline: %s\n", error.localizedDescription.UTF8String); return nil; }
+    made[@(key)] = p;
+    return p;
+}
+
+static id<MTLRenderPipelineState> ft_pass_pipeline(NSString *frag, MTLPixelFormat fmt) {
+    static NSMutableDictionary<NSString *, id<MTLRenderPipelineState>> *made;
+    if (!made) made = [NSMutableDictionary new];
+    id<MTLRenderPipelineState> p = made[frag];
+    if (p) return p;
+    MTLRenderPipelineDescriptor *r = [MTLRenderPipelineDescriptor new];
+    r.vertexFunction = [g_ft_library newFunctionWithName:@"full_vertex"];
+    r.fragmentFunction = [g_ft_library newFunctionWithName:frag];
+    r.colorAttachments[0].pixelFormat = fmt;
+    NSError *error = nil;
+    p = [g_device newRenderPipelineStateWithDescriptor:r error:&error];
+    if (!p) fprintf(stderr, "metal: ft pass %s: %s\n", frag.UTF8String, error.localizedDescription.UTF8String);
+    else made[frag] = p;
+    return p;
+}
+
+static void encode_ft(id<MTLCommandBuffer> c, id<MTLTexture> out, const gpu_picture *q) {
+    static id<MTLTexture> ft_color, ft_normal, ft_depth, ft_w, ft_shade, ft_shade2;
+    static id<MTLTexture> ft_bloom[5], ft_up[4];
+    static id<MTLBuffer> ft_norm_buf;
+    static NSUInteger ft_norm_cap;
+    const int tw = q->tw, th = q->th;
+    const int hw = tw / 2 > 0 ? tw / 2 : 1, hh = th / 2 > 0 ? th / 2 : 1;
+    if ((int)ft_color.width != tw || (int)ft_color.height != th) {
+        ft_color  = target_texture(MTLPixelFormatBGRA8Unorm, tw, th, 1, MTLStorageModePrivate);
+        ft_normal = target_texture(MTLPixelFormatRGBA8Unorm, tw, th, 1, MTLStorageModePrivate);
+        ft_depth  = target_texture(MTLPixelFormatDepth32Float, tw, th, 1, MTLStorageModePrivate);
+        ft_w      = target_texture(MTLPixelFormatR32Float, hw, hh, 1, MTLStorageModePrivate);
+        ft_shade  = target_texture(MTLPixelFormatRG8Unorm, hw, hh, 1, MTLStorageModePrivate);
+        ft_shade2 = target_texture(MTLPixelFormatRG8Unorm, hw, hh, 1, MTLStorageModePrivate);
+        for (int i = 0; i < 5; i++) {
+            const int bw = tw >> (i + 1) > 0 ? tw >> (i + 1) : 1;
+            const int bh = th >> (i + 1) > 0 ? th >> (i + 1) : 1;
+            ft_bloom[i] = target_texture(MTLPixelFormatRGBA16Float, bw, bh, 1, MTLStorageModePrivate);
+            if (i < 4) ft_up[i] = target_texture(MTLPixelFormatRGBA16Float, bw, bh, 1, MTLStorageModePrivate);
+        }
+    }
+    const NSUInteger nbytes = (NSUInteger)(q->ft_normal_count > 0 ? q->ft_normal_count : 1) * 3 * sizeof(float);
+    if (nbytes > ft_norm_cap) {
+        ft_norm_cap = nbytes + 65536;
+        ft_norm_buf = [g_device newBufferWithLength:ft_norm_cap options:MTLResourceStorageModeShared];
+    }
+    if (q->ft_normals && q->ft_normal_count > 0) memcpy(ft_norm_buf.contents, q->ft_normals, nbytes);
+
+    ft_effect fx;
+    ft_effect_defaults(&fx, q->ft_proj, q->view, tw, th, q->ft_frame);
+
+    /* Pass 1: MRT color + normal + depth */
+    MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+    p.colorAttachments[0].texture = ft_color;
+    p.colorAttachments[0].loadAction = MTLLoadActionClear;
+    p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    p.colorAttachments[1].texture = ft_normal;
+    p.colorAttachments[1].loadAction = MTLLoadActionClear;
+    p.colorAttachments[1].storeAction = MTLStoreActionStore;
+    p.colorAttachments[1].clearColor = MTLClearColorMake(0.5, 0.5, 0, 0);
+    p.depthAttachment.texture = ft_depth;
+    p.depthAttachment.loadAction = MTLLoadActionClear;
+    p.depthAttachment.storeAction = MTLStoreActionStore;
+    p.depthAttachment.clearDepth = 0;
+    id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:p];
+    [e setViewport:(MTLViewport){ q->view[0], q->view[1], q->view[2], q->view[3], 0, 1 }];
+    [e setDepthClipMode:MTLDepthClipModeClamp];
+    [e setVertexBuffer:(__bridge id<MTLBuffer>)q->now->b offset:0 atIndex:0];
+    [e setVertexBuffer:(__bridge id<MTLBuffer>)q->before->b offset:0 atIndex:1];
+    [e setVertexBuffer:ft_norm_buf offset:0 atIndex:3];
+    [e setFragmentTexture:g_ft_stage atIndex:4];
+    [e setFragmentTexture:g_ft_white1 atIndex:5];
+    id<MTLRenderPipelineState> pipe = nil;
+    const gpu_texture *bound = NULL;
+    const gpu_vertices *moving = q->before;
+    int depth = -1, cull = CULL_NONE, sampled = -1;
+    int64_t colour = -1;
+    const int *cut = NULL;
+    for (int i = 0; i < q->count; i++) {
+        const gpu_draw *d = &q->draws[i];
+        id<MTLRenderPipelineState> want = ft_surface_pipeline(d);
+        if (!want) continue;
+        if (want != pipe) [e setRenderPipelineState:pipe = want];
+        if (d->depth != depth) [e setDepthStencilState:depth_state(depth = d->depth)];
+        if (d->cull != cull) {
+            cull = d->cull;
+            [e setCullMode:cull == CULL_NONE ? MTLCullModeNone : MTLCullModeBack];
+            [e setFrontFacingWinding:cull == CULL_CLOCKWISE ? MTLWindingCounterClockwise : MTLWindingClockwise];
+        }
+        if (d->blend & BLEND_ON && d->constant != colour) {
+            colour = d->constant;
+            [e setBlendColorRed:(float)(colour & 255) / 255.0f green:(float)(colour >> 8 & 255) / 255.0f blue:(float)(colour >> 16 & 255) / 255.0f alpha:1];
+        }
+        if (d->texture) {
+            if (d->texture != bound) { [e setFragmentTexture:(__bridge id<MTLTexture>)d->texture->t atIndex:0]; bound = d->texture; }
+            if (d->sampler != sampled) [e setFragmentSamplerState:sampler(sampled = d->sampler) atIndex:0];
+        }
+        if (!cut || memcmp(d->cut, cut, sizeof d->cut)) {
+            cut = d->cut;
+            [e setScissorRect:(MTLScissorRect){ (NSUInteger)cut[0], (NSUInteger)cut[1], (NSUInteger)cut[2], (NSUInteger)cut[3] }];
+        }
+        fx.lit = d->ft_lit;
+        fx.additive = d->ft_additive;
+        fx.dancer = d->ft_dancer;
+        fx.part = d->ft_part;
+        fx.triangle_size = d->ft_tri_size;
+        [e setVertexBytes:&d->m length:sizeof d->m atIndex:2];
+        [e setVertexBytes:&fx length:sizeof fx atIndex:4];
+        [e setFragmentBytes:&d->s length:sizeof d->s atIndex:0];
+        [e setFragmentBytes:&fx length:sizeof fx atIndex:1];
+        [e setVertexBufferOffset:(NSUInteger)d->first * sizeof(vertex) atIndex:0];
+        [e setVertexBufferOffset:(NSUInteger)d->first * 3 * sizeof(float) atIndex:3];
+        if (d->was >= 0) {
+            const gpu_vertices *from = d->same ? q->now : q->before;
+            if (from != moving) [e setVertexBuffer:(__bridge id<MTLBuffer>)(moving = from)->b offset:0 atIndex:1];
+            [e setVertexBufferOffset:(NSUInteger)d->was * sizeof(vertex) atIndex:1];
+        }
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:(NSUInteger)d->count];
+    }
+    [e endEncoding];
+
+    /* Helper for full-screen passes */
+    void (^run_pass)(NSString *, id<MTLTexture>, id<MTLTexture>, id<MTLTexture>, id<MTLTexture>, ft_effect *) =
+        ^(NSString *frag, id<MTLTexture> dst, id<MTLTexture> t0, id<MTLTexture> t1, id<MTLTexture> t2, ft_effect *efx) {
+            MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+            rp.colorAttachments[0].texture = dst;
+            rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+            id<MTLRenderCommandEncoder> en = [c renderCommandEncoderWithDescriptor:rp];
+            [en setRenderPipelineState:ft_pass_pipeline(frag, dst.pixelFormat)];
+            [en setFragmentBytes:efx length:sizeof *efx atIndex:0];
+            if (t0) [en setFragmentTexture:t0 atIndex:0];
+            if (t1) [en setFragmentTexture:t1 atIndex:1];
+            if (t2) [en setFragmentTexture:t2 atIndex:2];
+            [en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [en endEncoding];
+        };
+
+    /* Pass 2: linear depth resolve */
+    run_pass(@"depth_fragment", ft_w, ft_depth, nil, nil, &fx);
+    /* Pass 3: SSAO + contact shadows */
+    ft_effect sfx = fx;
+    sfx.source_size[0] = (float)hw; sfx.source_size[1] = (float)hh;
+    sfx.source_size[2] = 1.0f / (float)hw; sfx.source_size[3] = 1.0f / (float)hh;
+    run_pass(@"shade_fragment", ft_shade, ft_w, ft_normal, nil, &sfx);
+    /* Pass 4: depth-aware blur */
+    run_pass(@"smooth_fragment", ft_shade2, ft_shade, ft_w, nil, &sfx);
+    /* Pass 5: bright + 5-level bloom downsample/upsample */
+    run_pass(@"bright_fragment", ft_bloom[0], ft_color, ft_normal, nil, &sfx);
+    for (int i = 1; i < 5; i++) {
+        ft_effect bfx = fx;
+        const int pw = (int)ft_bloom[i - 1].width, ph = (int)ft_bloom[i - 1].height;
+        bfx.source_size[0] = (float)pw; bfx.source_size[1] = (float)ph;
+        bfx.source_size[2] = 1.0f / (float)pw; bfx.source_size[3] = 1.0f / (float)ph;
+        run_pass(@"down_fragment", ft_bloom[i], ft_bloom[i - 1], nil, nil, &bfx);
+    }
+    id<MTLTexture> bloom_final = ft_bloom[4];
+    for (int i = 3; i >= 0; i--) {
+        ft_effect ufx = fx;
+        const int pw = (int)bloom_final.width, ph = (int)bloom_final.height;
+        ufx.source_size[0] = (float)pw; ufx.source_size[1] = (float)ph;
+        ufx.source_size[2] = 1.0f / (float)pw; ufx.source_size[3] = 1.0f / (float)ph;
+        run_pass(@"up_fragment", ft_up[i], bloom_final, nil, nil, &ufx);
+        bloom_final = ft_up[i];
+    }
+
+    /* Pass 6: final tone map into target (or middle if q->between) */
+    static id<MTLTexture> ft_middle;
+    id<MTLTexture> tone_dst = q->between ? ((int)ft_middle.width == tw && (int)ft_middle.height == th ? ft_middle : (ft_middle = target_texture(MTLPixelFormatBGRA8Unorm, tw, th, 1, MTLStorageModePrivate))) : out;
+    run_pass(@"tone_fragment", tone_dst, ft_color, bloom_final, ft_shade2, &fx);
+
+    if (!q->between && !q->overs) return;
+    p = [MTLRenderPassDescriptor renderPassDescriptor];
+    p.colorAttachments[0].texture = out;
+    p.colorAttachments[0].loadAction = q->between ? MTLLoadActionClear : MTLLoadActionLoad;
+    p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    p.colorAttachments[0].storeAction = MTLStoreActionStore;
+    e = [c renderCommandEncoderWithDescriptor:p];
+    if (q->between) {
+        [e setRenderPipelineState:flat_pipeline(1)];
+        encode_flat(e, tone_dst, q->rect);
+    }
+    if (q->overs) [e setRenderPipelineState:flat_pipeline(0)];
+    for (int i = 0; i < q->overs; i++) encode_flat(e, (__bridge id<MTLTexture>)q->over[i].t->t, q->over[i].rect);
+    [e endEncoding];
+}
+
 /* `aside`: for a texture. It has targets of its own, as its size is another than the window's. */
 static void encode(id<MTLCommandBuffer> c, id<MTLTexture> out, const gpu_picture *q, int aside) {
+    if (q->ft_on && g_ft_library && !aside && q->count > 0) { encode_ft(c, out, q); return; }
     static id<MTLTexture> manys[2], depths[2], middle;
     id<MTLTexture> many = manys[aside], depth = depths[aside];
     const int tw = q->tw, th = q->th, samples = q->samples;

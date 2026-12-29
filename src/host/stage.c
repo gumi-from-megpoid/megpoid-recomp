@@ -3,9 +3,12 @@
 #include "home.h"
 #include "pace.h"
 #include "ranks.h"
+#include "save.h"
 #include "scores.h"
 #include "screen.h"
+#include "settings.h"
 #include "unlock.h"
+#include "updater.h"
 #include "versus.h"
 #include "welcome.h"
 
@@ -57,6 +60,7 @@ static struct {
     uint32_t rhythm;
     float apart, middle;
     int hidden;
+    int need_autosave;
 } g = { .apart = 48, .middle = 136 };
 
 static uint32_t call(uint32_t to, uint32_t a, uint32_t b, float f) {
@@ -200,6 +204,7 @@ static void test_song(void) {
 
 int stage_on_frame(void) {
     pace_frame();
+    { extern void sas_set_diva_sound(int on); sas_set_diva_sound(settings_get(SET_DIVA_SOUND)); }
     test_song();
     unlock_on_frame();
     walk();
@@ -209,6 +214,11 @@ int stage_on_frame(void) {
     versus_frame();
     ranks_frame();
     scores_frame();
+    updater_frame();
+    if (g.need_autosave && (g.where == AT_LIST || g.where == AT_MENU) && stage_settled() && g.step == STAGE_IDLE && !bench_running()) {
+        g.need_autosave = 0;
+        save_autosave();
+    }
     return 0;
 }
 
@@ -247,6 +257,9 @@ int stage_on_song(void) {
     if (step == STEP_RESULT && was != step && g.step == STAGE_IDLE && !psp_read8(scene + SCENE_COOP)) {
         const uint32_t part = call(PART, scene + SCENE_RHYTHM, 0, 0);
         if (part) scores_on_result(part - PART_IN);
+    }
+    if (step == STEP_RESULT && was != step && !g.quiet && !bench_running()) {
+        g.need_autosave = 1;
     }
     was = step;
     if (g.step == STAGE_IDLE || g.step == STAGE_OVER) return 0;

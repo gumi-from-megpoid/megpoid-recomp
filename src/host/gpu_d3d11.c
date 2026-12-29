@@ -7,6 +7,8 @@
 #include <dxgi1_5.h>
 
 #include "gpu.h"
+#include "ftshader.h"
+#include "ft_d3d11.h"
 #include "pace.h"
 #include "settings.h"
 #include "../port/port.h"
@@ -161,10 +163,12 @@ static IDXGISwapChain2 *g_chain;
 static HANDLE g_ready;                      /* the chain takes another picture */
 static int g_tears;                         /* it can show one before the display is done with the last */
 static atomic_int g_w, g_h, g_sized;
-static ID3D11VertexShader *g_game_vert, *g_flat_vert;
+static ID3D11VertexShader *g_game_vert, *g_flat_vert, *g_ft_vert, *g_ft_full_vert;
 static ID3D11PixelShader *g_game_frag[LOOKS], *g_flat_frag[2];
-static ID3D11InputLayout *g_layout;
-static ID3D11Buffer *g_state, *g_moved, *g_place;
+static ID3D11PixelShader *g_ft_frag[LOOKS], *g_ft_depth_ps, *g_ft_shade_ps, *g_ft_smooth_ps, *g_ft_bright_ps, *g_ft_down_ps, *g_ft_up_ps, *g_ft_tone_ps;
+static ID3D11InputLayout *g_layout, *g_ft_layout;
+static ID3D11Buffer *g_state, *g_moved, *g_place, *g_ft_cb;
+static ID3D11ShaderResourceView *g_ft_white, *g_ft_stage;
 static ID3D11SamplerState *g_flat_sampler;
 static ID3D11RasterizerState *g_raster[3], *g_flat_raster;
 static ID3D11BlendState *g_flat_blend;
@@ -180,7 +184,7 @@ static int bad(HRESULT r, const char *what) {
 }
 #define DROP(x) do { if (x) { IUnknown_Release((IUnknown *)(x)); (x) = NULL; } } while (0)
 
-static ID3DBlob *compile(const char *entry, const char *target, int look, int solid) {
+static ID3DBlob *compile_src(const char *src, size_t len, const char *entry, const char *target, int look, int solid) {
     static pD3DCompile make;
     if (!make) {
         HMODULE m = LoadLibraryA("d3dcompiler_47.dll");
@@ -189,10 +193,72 @@ static ID3DBlob *compile(const char *entry, const char *target, int look, int so
     const char l[2] = { (char)('0' + look), 0 }, s[2] = { (char)('0' + solid), 0 };
     const D3D_SHADER_MACRO with[] = { { "LOOK", l }, { "SOLID", s }, { NULL, NULL } };
     ID3DBlob *code = NULL, *said = NULL;
-    const HRESULT r = make(SHADER, sizeof SHADER - 1, entry, with, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &said);
+    const HRESULT r = make(src, len, entry, with, NULL, entry, target, D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &said);
     if (FAILED(r)) fprintf(stderr, "d3d11: %s: %s\n", entry, said ? (const char *)ID3D10Blob_GetBufferPointer(said) : "?");
     DROP(said);
     return code;
+}
+
+static ID3DBlob *compile(const char *entry, const char *target, int look, int solid) {
+    return compile_src(SHADER, sizeof SHADER - 1, entry, target, look, solid);
+}
+
+static ID3D11Buffer *constants(UINT size);
+
+static int ft_shaders(void) {
+    const size_t n1 = sizeof SHADER - 1, n2 = sizeof FT_HLSL - 1;
+    char *both = malloc(n1 + n2 + 4);
+    if (!both) return -1;
+    memcpy(both, SHADER, n1);
+    both[n1] = '\n';
+    memcpy(both + n1 + 1, FT_HLSL, n2);
+    both[n1 + 1 + n2] = 0;
+    const size_t n = n1 + 1 + n2;
+    static const D3D11_INPUT_ELEMENT_DESC FT_AT[] = {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(vertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(vertex, piece), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(vertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(vertex, rgba), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "POSITION", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, offsetof(vertex, pos), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "TEXCOORD", 2, DXGI_FORMAT_R32G32_FLOAT, 1, offsetof(vertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 2, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
+    int ok = 1;
+    ID3DBlob *b = compile_src(both, n, "ft_vertex", "vs_4_0", 0, 0);
+    if (b) {
+        ok &= !bad(ID3D11Device_CreateVertexShader(g_device, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_ft_vert), "ft_vertex");
+        ok &= !bad(ID3D11Device_CreateInputLayout(g_device, FT_AT, ARRAYSIZE(FT_AT), ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), &g_ft_layout), "ft_layout");
+        DROP(b);
+    } else ok = 0;
+    if ((b = compile_src(both, n, "full_vertex", "vs_4_0", 0, 0))) {
+        ok &= !bad(ID3D11Device_CreateVertexShader(g_device, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_ft_full_vert), "full_vertex");
+        DROP(b);
+    } else ok = 0;
+    for (int i = 0; i < LOOKS; i++) {
+        if ((b = compile_src(both, n, "ft_fragment", "ps_4_0", i, 0))) {
+            ok &= !bad(ID3D11Device_CreatePixelShader(g_device, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &g_ft_frag[i]), "ft_fragment");
+            DROP(b);
+        } else ok = 0;
+    }
+    struct { const char *name; ID3D11PixelShader **out; } PS[] = {
+        { "depth_fragment", &g_ft_depth_ps }, { "shade_fragment", &g_ft_shade_ps }, { "smooth_fragment", &g_ft_smooth_ps },
+        { "bright_fragment", &g_ft_bright_ps }, { "down_fragment", &g_ft_down_ps }, { "up_fragment", &g_ft_up_ps }, { "tone_fragment", &g_ft_tone_ps } };
+    for (size_t i = 0; i < ARRAYSIZE(PS); i++) {
+        if ((b = compile_src(both, n, PS[i].name, "ps_4_0", 0, 0))) {
+            ok &= !bad(ID3D11Device_CreatePixelShader(g_device, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, PS[i].out), PS[i].name);
+            DROP(b);
+        } else ok = 0;
+    }
+    free(both);
+    if (ok) {
+        g_ft_cb = constants((sizeof(ft_effect) + 15u) & ~15u);
+        const uint32_t wpx = 0xFFFFFFFFu, spx = 0x80202020u;
+        D3D11_SUBRESOURCE_DATA wd = { &wpx, 4, 0 }, sd = { &spx, 4, 0 };
+        D3D11_TEXTURE2D_DESC td = { 1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+        ID3D11Texture2D *t = NULL;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_device, &td, &wd, &t))) { ID3D11Device_CreateShaderResourceView(g_device, (ID3D11Resource *)t, NULL, &g_ft_white); DROP(t); }
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(g_device, &td, &sd, &t))) { ID3D11Device_CreateShaderResourceView(g_device, (ID3D11Resource *)t, NULL, &g_ft_stage); DROP(t); }
+    }
+    return ok ? 0 : -1;
 }
 
 static int shaders(void) {
@@ -281,6 +347,7 @@ int gpu_open(SDL_Window *window, int hidden, char *name, int size) {
     snprintf(name, (size_t)size, "Direct3D 11, %s", utf8);
     /* Textures are made by other threads, but this has only the renderer's. */
     if (shaders()) return -1;
+    if (ft_shaders() != 0) fprintf(stderr, "d3d11: future tone shaders unavailable\n");
     g_state = constants(sizeof(state));
     g_moved = constants(sizeof(moved));
     g_place = constants(16);
@@ -408,9 +475,12 @@ static int fitting(target *t, int w, int h, int samples, DXGI_FORMAT format, UIN
     t->w = w;
     t->h = h;
     t->samples = samples;
+    const D3D11_DEPTH_STENCIL_VIEW_DESC dsvd = { .Format = DXGI_FORMAT_D32_FLOAT, .ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D };
+    const D3D11_SHADER_RESOURCE_VIEW_DESC srvd = { .Format = DXGI_FORMAT_R32_FLOAT, .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = { 0, 1 } };
+    const int typeless = format == DXGI_FORMAT_R32_TYPELESS;
     return !((bind & D3D11_BIND_RENDER_TARGET && bad(ID3D11Device_CreateRenderTargetView(g_device, r, NULL, &t->colour), "target")) ||
-             (bind & D3D11_BIND_DEPTH_STENCIL && bad(ID3D11Device_CreateDepthStencilView(g_device, r, NULL, &t->depth), "depth")) ||
-             (bind & D3D11_BIND_SHADER_RESOURCE && bad(ID3D11Device_CreateShaderResourceView(g_device, r, NULL, &t->seen), "view")));
+             (bind & D3D11_BIND_DEPTH_STENCIL && bad(ID3D11Device_CreateDepthStencilView(g_device, r, typeless ? &dsvd : NULL, &t->depth), "depth")) ||
+             (bind & D3D11_BIND_SHADER_RESOURCE && bad(ID3D11Device_CreateShaderResourceView(g_device, r, typeless ? &srvd : NULL, &t->seen), "view")));
 }
 
 /* ---- drawing --------------------------------------------------------------------- */
@@ -472,8 +542,153 @@ static void encode_flat(ID3D11ShaderResourceView *t, const float rect[4]) {
     ID3D11DeviceContext_Draw(g_context, 4, 0);
 }
 
+static void ft_pass4(ID3D11PixelShader *ps, target *dst, ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, ID3D11ShaderResourceView *t3, const ft_effect *fx) {
+    ID3D11DeviceContext *c = g_context;
+    ID3D11ShaderResourceView *const none[4] = { NULL, NULL, NULL, NULL };
+    const D3D11_VIEWPORT vp = { 0, 0, (float)dst->w, (float)dst->h, 0, 1 };
+    say(g_ft_cb, fx, sizeof *fx);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, none);
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &dst->colour, NULL);
+    ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+    ID3D11DeviceContext_RSSetState(c, g_flat_raster);
+    ID3D11DeviceContext_OMSetDepthStencilState(c, g_flat_depth, 0);
+    ID3D11DeviceContext_OMSetBlendState(c, NULL, NULL, 0xFFFFFFFF);
+    ID3D11DeviceContext_IASetInputLayout(c, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(c, g_ft_full_vert, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(c, ps, NULL, 0);
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 3, 1, &g_ft_cb);
+    ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_flat_sampler);
+    ID3D11DeviceContext_PSSetSamplers(c, 1, 1, &g_flat_sampler);
+    ID3D11ShaderResourceView *const srvs[4] = { t0, t1, t2, t3 };
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, srvs);
+    ID3D11DeviceContext_Draw(c, 3, 0);
+    ID3D11DeviceContext_PSSetShaderResources(c, 0, 4, none);
+}
+static void ft_pass(ID3D11PixelShader *ps, target *dst, ID3D11ShaderResourceView *t0, ID3D11ShaderResourceView *t1, ID3D11ShaderResourceView *t2, const ft_effect *fx) {
+    ft_pass4(ps, dst, t0, t1, t2, NULL, fx);
+}
+
+static void encode_ft(ID3D11RenderTargetView *seen, const gpu_picture *q) {
+    static target ft_color, ft_normal, ft_depth, ft_w, ft_shade, ft_shade2, ft_bloom[5], ft_up[4], ft_out;
+    static ID3D11Buffer *ft_nb;
+    static UINT ft_ncap;
+    static const float BLACK[4] = { 0, 0, 0, 1 }, NORM0[4] = { 0.5f, 0.5f, 0, 0 };
+    ID3D11DeviceContext *c = g_context;
+    const int tw = q->tw, th = q->th, hw = tw / 2 > 0 ? tw / 2 : 1, hh = th / 2 > 0 ? th / 2 : 1;
+    const UINT rs = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    if (!fitting(&ft_color, tw, th, 1, DXGI_FORMAT_B8G8R8A8_UNORM, rs) ||
+        !fitting(&ft_normal, tw, th, 1, DXGI_FORMAT_R8G8B8A8_UNORM, rs) ||
+        !fitting(&ft_depth, tw, th, 1, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE) ||
+        !fitting(&ft_w, hw, hh, 1, DXGI_FORMAT_R32_FLOAT, rs) ||
+        !fitting(&ft_shade, hw, hh, 1, DXGI_FORMAT_R8G8_UNORM, rs) ||
+        !fitting(&ft_shade2, hw, hh, 1, DXGI_FORMAT_R8G8_UNORM, rs) ||
+        !fitting(&ft_out, tw, th, 1, DXGI_FORMAT_B8G8R8A8_UNORM, rs)) return;
+    for (int i = 0; i < 5; i++) {
+        const int bw = tw >> (i + 1) > 0 ? tw >> (i + 1) : 1, bh = th >> (i + 1) > 0 ? th >> (i + 1) : 1;
+        if (!fitting(&ft_bloom[i], bw, bh, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, rs)) return;
+        if (i < 4 && !fitting(&ft_up[i], bw, bh, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, rs)) return;
+    }
+    const UINT nbytes = (UINT)((q->ft_normal_count > 0 ? q->ft_normal_count : 1) * 3 * sizeof(float));
+    if (nbytes > ft_ncap) {
+        DROP(ft_nb);
+        ft_ncap = nbytes + 65536;
+        const D3D11_BUFFER_DESC bd = { ft_ncap, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+        if (bad(ID3D11Device_CreateBuffer(g_device, &bd, NULL, &ft_nb), "ft_normals")) return;
+    }
+    if (q->ft_normals && q->ft_normal_count > 0) say(ft_nb, q->ft_normals, nbytes);
+    ft_effect fx;
+    ft_effect_defaults(&fx, q->ft_proj, q->view, tw, th, q->ft_frame);
+    ID3D11RenderTargetView *const mrt[2] = { ft_color.colour, ft_normal.colour };
+    ID3D11DeviceContext_OMSetRenderTargets(c, 2, mrt, ft_depth.depth);
+    ID3D11DeviceContext_ClearRenderTargetView(c, ft_color.colour, BLACK);
+    ID3D11DeviceContext_ClearRenderTargetView(c, ft_normal.colour, NORM0);
+    ID3D11DeviceContext_ClearDepthStencilView(c, ft_depth.depth, D3D11_CLEAR_DEPTH, 0, 0);
+    const D3D11_VIEWPORT vp = { (float)q->view[0], (float)q->view[1], (float)q->view[2], (float)q->view[3], 0, 1 };
+    ID3D11DeviceContext_RSSetViewports(c, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(c, g_ft_layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(c, g_ft_vert, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &g_moved);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 3, 1, &g_ft_cb);
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 1, 1, &g_state);
+    ID3D11DeviceContext_PSSetConstantBuffers(c, 3, 1, &g_ft_cb);
+    ID3D11DeviceContext_PSSetShaderResources(c, 4, 1, &g_ft_stage);
+    ID3D11DeviceContext_PSSetShaderResources(c, 5, 1, &g_ft_white);
+    const UINT step[3] = { sizeof(vertex), sizeof(vertex), 3 * sizeof(float) };
+    int look = -1, depth = -1, cull = -1, sampled = -1;
+    int64_t blend = -1, colour = -1;
+    const gpu_texture *shown = NULL;
+    const int *cut = NULL;
+    for (int i = 0; i < q->count; i++) {
+        const gpu_draw *d = &q->draws[i];
+        if (d->look != look) ID3D11DeviceContext_PSSetShader(c, g_ft_frag[look = d->look], NULL, 0);
+        if (d->depth != depth) ID3D11DeviceContext_OMSetDepthStencilState(c, depth_state(depth = d->depth), 0);
+        if (d->cull != cull) ID3D11DeviceContext_RSSetState(c, g_raster[cull = d->cull]);
+        if (d->blend != blend || d->constant != colour) {
+            blend = d->blend; colour = d->constant;
+            const float f[4] = { (float)(colour & 255) / 255.0f, (float)(colour >> 8 & 255) / 255.0f, (float)(colour >> 16 & 255) / 255.0f, 1 };
+            ID3D11DeviceContext_OMSetBlendState(c, blend_state(d->blend), f, 0xFFFFFFFF);
+        }
+        if (d->texture && d->texture != shown) { shown = d->texture; ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &shown->v); }
+        if (d->texture && d->sampler != sampled) { ID3D11SamplerState *s = sampler(sampled = d->sampler); ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &s); }
+        if (!cut || memcmp(cut, d->cut, sizeof d->cut)) { cut = d->cut; const D3D11_RECT r = { cut[0], cut[1], cut[0] + cut[2], cut[1] + cut[3] }; ID3D11DeviceContext_RSSetScissorRects(c, 1, &r); }
+        fx.lit = d->ft_lit; fx.additive = d->ft_additive; fx.dancer = d->ft_dancer; fx.part = d->ft_part; fx.triangle_size = d->ft_tri_size;
+        say(g_ft_cb, &fx, sizeof fx);
+        say(g_state, &d->s, sizeof d->s);
+        say(g_moved, &d->m, sizeof d->m);
+        ID3D11Buffer *const from[3] = { q->now->b, d->was >= 0 && !d->same ? q->before->b : q->now->b, ft_nb };
+        const UINT at[3] = { (UINT)d->first * (UINT)sizeof(vertex), (UINT)(d->was >= 0 ? d->was : d->first) * (UINT)sizeof(vertex), (UINT)d->first * 3u * (UINT)sizeof(float) };
+        ID3D11DeviceContext_IASetVertexBuffers(c, 0, 3, from, step, at);
+        ID3D11DeviceContext_Draw(c, (UINT)d->count, 0);
+    }
+    ft_effect sfx = fx;
+    sfx.source_size[0] = (float)hw; sfx.source_size[1] = (float)hh; sfx.source_size[2] = 1.0f / hw; sfx.source_size[3] = 1.0f / hh;
+    ft_pass4(g_ft_depth_ps, &ft_w, NULL, NULL, NULL, ft_depth.seen, &fx);
+    ft_pass(g_ft_shade_ps, &ft_shade, ft_w.seen, ft_normal.seen, NULL, &sfx);
+    ft_pass(g_ft_smooth_ps, &ft_shade2, ft_shade.seen, ft_w.seen, NULL, &sfx);
+    ft_pass(g_ft_bright_ps, &ft_bloom[0], ft_color.seen, ft_normal.seen, NULL, &sfx);
+    for (int i = 1; i < 5; i++) {
+        ft_effect bfx = fx;
+        bfx.source_size[0] = (float)ft_bloom[i - 1].w; bfx.source_size[1] = (float)ft_bloom[i - 1].h;
+        bfx.source_size[2] = 1.0f / bfx.source_size[0]; bfx.source_size[3] = 1.0f / bfx.source_size[1];
+        ft_pass(g_ft_down_ps, &ft_bloom[i], ft_bloom[i - 1].seen, NULL, NULL, &bfx);
+    }
+    target *bloom_final = &ft_bloom[4];
+    for (int i = 3; i >= 0; i--) {
+        ft_effect ufx = fx;
+        ufx.source_size[0] = (float)bloom_final->w; ufx.source_size[1] = (float)bloom_final->h;
+        ufx.source_size[2] = 1.0f / ufx.source_size[0]; ufx.source_size[3] = 1.0f / ufx.source_size[1];
+        ft_pass(g_ft_up_ps, &ft_up[i], bloom_final->seen, NULL, NULL, &ufx);
+        bloom_final = &ft_up[i];
+    }
+    fx.fakehdr = 0.0f;
+    ft_pass(g_ft_tone_ps, &ft_out, ft_color.seen, bloom_final->seen, ft_shade2.seen, &fx);
+    const D3D11_VIEWPORT whole = { 0, 0, (float)q->w, (float)q->h, 0, 1 };
+    ID3D11DeviceContext_OMSetRenderTargets(c, 1, &seen, NULL);
+    ID3D11DeviceContext_ClearRenderTargetView(c, seen, BLACK);
+    ID3D11DeviceContext_RSSetViewports(c, 1, &whole);
+    ID3D11DeviceContext_RSSetState(c, g_flat_raster);
+    ID3D11DeviceContext_OMSetDepthStencilState(c, g_flat_depth, 0);
+    ID3D11DeviceContext_IASetInputLayout(c, NULL);
+    ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11DeviceContext_VSSetShader(c, g_flat_vert, NULL, 0);
+    ID3D11DeviceContext_VSSetConstantBuffers(c, 2, 1, &g_place);
+    ID3D11DeviceContext_PSSetShader(c, g_flat_frag[1], NULL, 0);
+    ID3D11DeviceContext_PSSetSamplers(c, 0, 1, &g_flat_sampler);
+    ID3D11DeviceContext_OMSetBlendState(c, NULL, NULL, 0xFFFFFFFF);
+    static const float FULL[4] = { -1, 1, 1, -1 };
+    encode_flat(ft_out.seen, q->between ? q->rect : FULL);
+    if (q->overs) {
+        ID3D11DeviceContext_PSSetShader(c, g_flat_frag[0], NULL, 0);
+        ID3D11DeviceContext_OMSetBlendState(c, g_flat_blend, NULL, 0xFFFFFFFF);
+        for (int i = 0; i < q->overs; i++) encode_flat(q->over[i].t->v, q->over[i].rect);
+    }
+}
+
 /* `aside`: for a texture. It has targets of its own, as its size is another than the window's. */
 static void encode(ID3D11Texture2D *out, ID3D11RenderTargetView *seen, const gpu_picture *q, int aside) {
+    if (q->ft_on && g_ft_tone_ps && !aside && q->count > 0) { encode_ft(seen, q); return; }
     static target manys[2], depths[2], middle;
     target *const many = &manys[aside], *const depth = &depths[aside];
     static const float BLACK[4] = { 0, 0, 0, 1 };

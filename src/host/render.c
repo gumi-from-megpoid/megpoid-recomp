@@ -8,6 +8,7 @@
  * to draw with it, for the screens on some stages, that is drawn once more, into a texture: render_copy. */
 #include "render.h"
 #include "bars.h"
+#include "ftshader.h"
 #include "art.h"
 #include "gpu.h"
 #include "notes.h"
@@ -863,9 +864,13 @@ static void ge_flip(uint32_t addr, uint32_t stride, int fmt) {
 /* The part of w by h that the game's picture takes, and its size. */
 static void fit(int w, int h, double out[4]) {
     double fw = w, fh = h;
-    if (!settings_get(SET_ASPECT)) {
+    const int aspect = settings_get(SET_ASPECT);
+    if (aspect == 0) {
         fw = fmin(w, (double)h * W / H);
         fh = fmin(h, (double)w * H / W);
+    } else if (aspect == 2) {
+        fw = fmin(w, (double)h * 4.0 / 3.0);
+        fh = fmin(h, (double)w * 3.0 / 4.0);
     }
     out[0] = floor((w - fw) / 2);
     out[1] = floor((h - fh) / 2);
@@ -875,6 +880,10 @@ static void fit(int w, int h, double out[4]) {
 
 
 /* The draws of the frame, on tw by th pixels: `at` is where the PSP's screen is on them. `when` it is seen. */
+static float (*g_ft_normals)[3];
+static int g_ft_normal_cap;
+static int g_ft_frame;
+
 static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when, const double at[4], int filter) {
     static gpu_draw *draws;
     static int room;
@@ -886,9 +895,19 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
     p->now = f->buffer;
     p->before = from && from->buffer ? from->buffer : f->buffer;
     p->draws = draws;
+    if (p->ft_on) {
+        if (f->vertices > g_ft_normal_cap) {
+            g_ft_normal_cap = f->vertices + 2048;
+            if (!(g_ft_normals = realloc(g_ft_normals, (size_t)g_ft_normal_cap * sizeof *g_ft_normals))) abort();
+        }
+        p->ft_normals = g_ft_normals;
+        p->ft_normal_count = f->vertices;
+    }
     const double sx = at[2] / W, sy = at[3] / H;
     float tick;
     const int music = notes_tick(when, &tick);
+    int prev_tris = 0;
+    float prev_edge = 0.0f;
     for (int i = 0; i < f->count; i++) {
         const draw *d = &f->draws[i];
         const int x0 = (int)fmax(0, floor(at[0] + d->scissor[0] * sx + 0.5)), x1 = (int)fmin(p->tw, floor(at[0] + fmin(W, d->scissor[2]) * sx + 0.5));
@@ -900,6 +919,15 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
         const int icon = music && d->apart >= 0;
         const int moves = !icon && t < 1 && d->was >= 0 && from && from->buffer;
         const int deep = !d->through && filter > 0, linear = larger || deep, sharp = !larger && deep && filter > 1;
+        int ft_part = FT_PART_OTHER;
+        float ft_lit = 0.0f, ft_add = 0.0f, ft_dancer = 0.0f, ft_tri = 0.0f;
+        if (p->ft_on) {
+            ft_compute_normals(f->v, d->first, d->count, p->ft_proj, g_ft_normals + d->first, &ft_tri);
+            ft_classify_draw(d->count, d->through, d->blend, d->blend_colour, d->depth, ft_tri, prev_tris, prev_edge,
+                             &ft_part, &ft_lit, &ft_add, &ft_dancer);
+            prev_tris = d->count / 3;
+            prev_edge = ft_tri;
+        }
         gpu_draw *g = &draws[p->count++];
         *g = (gpu_draw){ .first = d->first, .count = d->count, .was = moves ? d->was : -1, .m = { t, moves, moves && d->was_uv, 0 }, .s = d->s,
                          .blend = d->blend, .constant = d->blend_colour, .depth = d->depth, .texture = tex,
@@ -907,7 +935,8 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
                          .look = !tex ? LOOK_PLAIN : d->smooth && !larger && at[3] > H ? LOOK_SMOOTH : d->piece ? LOOK_PIECE : LOOK_TEXTURE,
                          .sampler = (uint8_t)((d->clamp_u ? SAMPLE_CLAMP_U : 0) | (d->clamp_v ? SAMPLE_CLAMP_V : 0) | (linear || !d->nearest_min ? SAMPLE_MIN : 0) |
                                               (linear || !d->nearest_mag ? SAMPLE_MAG : 0) | (linear ? SAMPLE_MIPS : 0) | (sharp ? SAMPLE_SHARP : 0)),
-                         .cut = { x0, y0, x1 - x0, y1 - y0 } };
+                         .cut = { x0, y0, x1 - x0, y1 - y0 },
+                         .ft_part = ft_part, .ft_lit = ft_lit, .ft_additive = ft_add, .ft_dancer = ft_dancer, .ft_tri_size = ft_tri };
         if (icon && g_icon_log) {
             const vertex *a = &f->v[d->first], *b = &f->v[d->first + d->count - 1];
             const float x0 = a->pos[0] / a->pos[3], x1 = b->pos[0] / b->pos[3], shift = (d->tick - tick) * d->per_tick;
@@ -916,6 +945,15 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
         /* As many times that pixel as the music has gone on since the game placed it. */
         if (icon) { g->was = d->apart; g->same = 1; g->m = (moved){ 1 + (d->tick - tick) * d->per_tick, 1, 0, 0 }; }
         g->s.edge = larger ? 0.5f / (float)larger : 0.5f;
+        /* In Future Tone mode, PART_BROW draws both eyebrow and eye-white passes (matches FUN_1d23d4e20). */
+        if (p->ft_on && ft_part == FT_PART_BROW && p->count < room + 1024) {
+            if (p->count >= room && !(draws = realloc(draws, (size_t)(room = p->count + 1024) * sizeof *draws))) abort();
+            p->draws = draws;
+            gpu_draw *g2 = &draws[p->count];
+            *g2 = draws[p->count - 1];
+            g2->ft_part = FT_PART_EYE_WHITE;
+            p->count++;
+        }
     }
 }
 
@@ -949,6 +987,12 @@ static int draw_window(void *out, uint32_t *read, int w, int h, frame *f, float 
     p.th = p.between ? (int)lround(ih) : h;
     if (p.between) { p.view[2] = p.tw; p.view[3] = p.th; } else memcpy(p.view, at, sizeof at);
     clip_rect(p.rect, at[0], at[1], at[2], at[3], w, h);
+    if (settings_get(SET_FT_SHADER)) {
+        p.ft_on = 1;
+        p.ft_frame = g_ft_frame++ & 63;
+        const float aspect = p.view[3] > 0 ? (float)(p.view[2] / p.view[3]) : (480.0f / 272.0f);
+        ft_proj_for(aspect, FT_DEFAULTS.fov, p.ft_proj);
+    }
     /* While this is drawn, another picture may take it away from the frame: see take. */
     pthread_mutex_lock(&g_lock);
     frame *from = f ? f->from : NULL;

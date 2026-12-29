@@ -10,9 +10,13 @@ const char *look_say(both b) { return text_english() ? b.en : b.ja; }
 
 look_page look_whole(int w, int h) {
     look_page p = { .pw = w, .ph = h };
-    if (!settings_get(SET_ASPECT)) {
+    const int aspect = settings_get(SET_ASPECT);
+    if (aspect == 0) {
         p.pw = (int)fmin(w, (double)h * 960 / 544);
         p.ph = (int)fmin(h, (double)w * 544 / 960);
+    } else if (aspect == 2) {
+        p.pw = (int)fmin(w, (double)h * 4.0 / 3.0);
+        p.ph = (int)fmin(h, (double)w * 3.0 / 4.0);
     }
     p.x = (w - p.pw) / 2;
     p.y = (h - p.ph) / 2;

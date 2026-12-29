@@ -145,8 +145,8 @@ if(MEGPOID_GEN OR MEGPOID_PLAYER)
     endif()
     target_link_libraries(megpoid_game PUBLIC psprecomp)
 
-    set(HOST main.c list.c scroll.c window.c input.c touch.c settings.c menu.c panel.c look.c dialog.c save.c script.c screen.c render.c art.c
-        enlarge.c text.c firmware.c link.c session.c room.c stage.c home.c bench.c bench_steps.c versus.c welcome.c match.c lobby.c scores.c scores_text.c ranks.c bars.c atrac.c audio.c preempt.c state.c unlock.c discord.c
+    set(HOST main.c list.c scroll.c window.c input.c touch.c settings.c menu.c panel.c look.c dialog.c save.c script.c screen.c render.c ftshader.c art.c
+        enlarge.c text.c firmware.c link.c session.c room.c stage.c home.c bench.c bench_steps.c versus.c welcome.c match.c lobby.c scores.c scores_text.c ranks.c bars.c atrac.c audio.c preempt.c state.c unlock.c discord.c updater.c
         mods.c name.c notes.c pace.c song.c page.c page_load.c lyric.c caption.c osk.c osk_text.c bimv.c archive.c audio_file.c)
     if(APPLE)
         list(APPEND HOST gpu_metal.m lyric_mac.m)

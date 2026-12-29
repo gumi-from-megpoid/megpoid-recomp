@@ -12,6 +12,7 @@
 #include "scores.h"
 #include "settings.h"
 #include "text.h"
+#include "updater.h"
 #include "window.h"
 #include "version.h"
 #include "../port/port.h"
@@ -49,7 +50,8 @@ static const option GRAPHICS[] = {
     { SET_SMOOTH, { "Frame interpolation", "フレーム補間" }, { OFF, ON } },
     { SET_VSYNC, { "V-Sync", "垂直同期" }, { OFF, ON } },
     { SET_GRAPHICS, { "Text and buttons", "文字とボタン" }, { { "Original", "オリジナル" }, { "High definition", "高解像度" } } },
-    { SET_ASPECT, { "Aspect ratio", "画面比率" }, { { "PSP (30:17)", "PSP (30:17)" }, { "Stretch to window", "ウィンドウ全体" } } },
+    { SET_ASPECT, { "Aspect ratio", "画面比率" }, { { "PSP (30:17)", "PSP (30:17)" }, { "Stretch to window", "ウィンドウ全体" }, { "4:3", "4:3" } } },
+    { SET_FT_SHADER, { "Future Tone shader", "Future Toneシェーダー" }, { OFF, ON } },
 #ifndef PORT_PHONE
     { SET_FULLSCREEN, { "Full screen (F11)", "フルスクリーン (F11)" }, { OFF, ON } },
 #endif
@@ -73,12 +75,13 @@ static const option GENERAL[] = {
     { SET_DISCORD, { "Discord status", "Discordステータス" }, { OFF, ON } },
 #endif
     { SET_SCORES, { "Upload high scores (public)", "ハイスコアの送信（公開）" }, { OFF, ON } },
+    { SET_DIVA_SOUND, { "Note hit sound", "ノーツ音" }, { { "Original", "オリジナル" }, { "Project DIVA", "Project DIVA" } } },
     { SET_UNLOCK, { "Unlock everything", "すべて解放" }, { OFF, ON } },
 };
 static const option DUMP = { SET_DUMP, { "Dump textures", "テクスチャを保存" }, { OFF, ON } };
 enum { OPTIONS_G = sizeof GRAPHICS / sizeof *GRAPHICS, OPTIONS_N = sizeof GENERAL / sizeof *GENERAL };
 enum {
-    ACT_NAME = OPTIONS_N, ACT_SERVER,
+    ACT_NAME = OPTIONS_N, ACT_SERVER, ACT_UPDATE,
 #if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
     ACT_SETUP,
 #endif
@@ -155,6 +158,7 @@ static void choose(void) {
     } else if (g_tab == TAB_GENERAL) {
         if (g_row == ACT_NAME) { name_ask(); g_naming = 1; }
         else if (g_row == ACT_SERVER) { scores_ask_server(); g_serving = 1; }
+        else if (g_row == ACT_UPDATE) updater_check_now();
 #if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
         else if (g_row == ACT_SETUP) g_quit = MENU_SETUP;
 #endif
@@ -257,6 +261,10 @@ static void draw_row(CGContextRef c, int row, CGFloat y) {
         scores_server(url);
         name = say((both){ "Ranking server", "ランキングサーバー" });
         value = *url ? str("%s", strstr(url, "://") + 3) : say((both){ "Not set", "未設定" });
+    } else if (g_tab == TAB_GENERAL && row == ACT_UPDATE) {
+        char tag[64];
+        name = say((both){ "Check for updates", "アップデートを確認" });
+        value = updater_available(tag, sizeof tag) ? str(text_english() ? "New: %s" : "最新：%s", tag) : str("v%s", MEGPOID_VERSION);
     }
 #if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
     else if (g_tab == TAB_GENERAL && row == ACT_SETUP) { name = say((both){ "Setup and consoles", "セットアップ・ゲーム機版" }); value = say(UNSAVED); }

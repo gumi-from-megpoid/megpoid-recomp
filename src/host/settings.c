@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "pace.h"
+#include "../port/port.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -16,20 +17,23 @@ const setting_kind SETTINGS[SET_COUNT] = {
     [SET_VSYNC]       = { "vsync", 1, 2 },
     [SET_FILTER]      = { "texture_filter", 2, 3 },
     [SET_GRAPHICS]    = { "graphics", 1, 2 },
-    [SET_ASPECT]      = { "aspect", 0, 2 },
-    [SET_FULLSCREEN]  = { "fullscreen", 0, 2 },
-    [SET_SHOW_FPS]    = { "show_fps", 0, 2 },
-    [SET_ICONS]       = { "button_icons", 0, 5 },
-    [SET_DISCORD]     = { "discord", 1, 2 },
-    [SET_SCORES]      = { "upload_scores", 0, 2 },
-    [SET_LANGUAGE]    = { "language", 0, 2 },
-    [SET_DUMP]        = { "dump_textures", 0, 2 },
-    [SET_UNLOCK]      = { "unlock_all", 0, 2 },
-    [SET_LYRICS]      = { "lyrics", 0, 3 },
-    [SET_SUBTITLES]   = { "subtitles", 1, 2 },
-    [SET_TOUCH]       = { "touch_buttons", 0, 3 },
-    [SET_TOUCH_SIZE]  = { "touch_size", 1, 3 },
-    [SET_TOUCH_ALPHA] = { "touch_opacity", 1, 3 },
+    [SET_ASPECT]         = { "aspect", 0, 3 },
+    [SET_FULLSCREEN]     = { "fullscreen", 0, 2 },
+    [SET_SHOW_FPS]       = { "show_fps", 0, 2 },
+    [SET_ICONS]          = { "button_icons", 0, 5 },
+    [SET_DISCORD]        = { "discord", 1, 2 },
+    [SET_SCORES]         = { "upload_scores", 0, 2 },
+    [SET_LANGUAGE]       = { "language", 0, 2 },
+    [SET_DUMP]           = { "dump_textures", 0, 2 },
+    [SET_UNLOCK]         = { "unlock_all", 0, 2 },
+    [SET_LYRICS]         = { "lyrics", 0, 3 },
+    [SET_SUBTITLES]      = { "subtitles", 1, 2 },
+    [SET_TOUCH]          = { "touch_buttons", 0, 3 },
+    [SET_TOUCH_SIZE]     = { "touch_size", 1, 3 },
+    [SET_TOUCH_ALPHA]    = { "touch_opacity", 1, 3 },
+    [SET_FT_SHADER]      = { "ft_shader", 0, 2 },
+    [SET_DIVA_SOUND]     = { "diva_note_sound", 0, 2 },
+    [SET_UPDATE_SILENCE] = { "update_silence", 0, 2 },
 };
 
 #define LINES 256
@@ -54,13 +58,14 @@ static setting named(const char *key, size_t n) {
 /* Written beside the old one and put in its place, so that a crash never leaves half a file. */
 static void save(void) {
     char part[1120];
+    make_dir(g_dir);
     snprintf(part, sizeof part, "%s.new", g_path);
     FILE *f = fopen(part, "w");
     if (!f) { fprintf(stderr, "settings: cannot write %s\n", part); return; }
     for (int i = 0; i < SET_COUNT; i++) fprintf(f, "%s=%d\n", SETTINGS[i].key, g_chosen[i]);
     for (int i = 0; i < g_lines; i++) fprintf(f, "%s=%s\n", g_line[i].key, g_line[i].value);
-    const int bad = ferror(f);
-    if (fclose(f) != 0 || bad || rename(part, g_path) != 0) fprintf(stderr, "settings: cannot save %s\n", g_path);
+    const int bad = fflush(f) != 0 || ferror(f);
+    if (fclose(f) != 0 || bad || replace_file(part, g_path) != 0) fprintf(stderr, "settings: cannot save %s\n", g_path);
 }
 
 static line *find(const char *key) {
@@ -82,6 +87,7 @@ void settings_start(const char *data_dir) {
     snprintf(g_path, sizeof g_path, "%s/settings.ini", data_dir);
     for (int i = 0; i < SET_COUNT; i++) { g_chosen[i] = SETTINGS[i].first; g_known[i] = 0; }
     FILE *f = fopen(g_path, "r");
+    const int existed = f != NULL;
     while (f && fgets(text, sizeof text, f)) {
         text[strcspn(text, "\r\n")] = 0;
         char *eq = strchr(text, '=');
@@ -92,6 +98,7 @@ void settings_start(const char *data_dir) {
         else keep(text, eq + 1);
     }
     if (f) fclose(f);
+    if (!existed) save();
     for (int i = 0; i < SET_COUNT; i++) atomic_store(&g_value[i], g_chosen[i]);
     for (const char *p = getenv("MEGPOID_SET"); p && *p; ) {
         const size_t n = strcspn(p, "= ");

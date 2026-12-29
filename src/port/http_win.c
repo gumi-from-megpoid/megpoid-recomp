@@ -40,11 +40,49 @@ int http_ask(const char *method, const char *url, const char *bearer, const char
     int status = 0;
     *answer = 0;
     if (!wide(url, to, URL) || !wide(method, how, 16) || !WinHttpCrackUrl(to, 0, 0, &u)) return 0;
-    HINTERNET s = WinHttpOpen(L"megpoid", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET s = WinHttpOpen(L"Megpoid-the-Music/updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return 0;
     WinHttpSetTimeouts(s, WAIT_MS, WAIT_MS, WAIT_MS, WAIT_MS);
     HINTERNET c = WinHttpConnect(s, host, u.nPort, 0);
     if (c) { status = asked(c, &u, how, bearer, body, answer, size); WinHttpCloseHandle(c); }
     WinHttpCloseHandle(s);
     return status;
+}
+
+int http_download(const char *url, const char *dest_path, void (*progress)(uint64_t got, uint64_t total)) {
+    wchar_t to[URL], host[256], path[URL];
+    URL_COMPONENTS u = { .dwStructSize = sizeof u, .lpszHostName = host, .dwHostNameLength = 256, .lpszUrlPath = path, .dwUrlPathLength = URL };
+    if (!wide(url, to, URL) || !WinHttpCrackUrl(to, 0, 0, &u)) return -1;
+    HINTERNET s = WinHttpOpen(L"Megpoid-the-Music/updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) return -1;
+    WinHttpSetTimeouts(s, WAIT_MS, WAIT_MS, WAIT_MS, 120000);
+    int ok = 0;
+    HINTERNET c = WinHttpConnect(s, host, u.nPort, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : NULL;
+    if (r) {
+        DWORD always = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        WinHttpSetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &always, sizeof always);
+        DWORD status = 0, n = sizeof status;
+        if (WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL)
+            && WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &n, WINHTTP_NO_HEADER_INDEX)
+            && status >= 200 && status < 300) {
+            FILE *f = fopen(dest_path, "wb");
+            if (f) {
+                char buf[16384];
+                uint64_t got = 0;
+                ok = 1;
+                while (WinHttpReadData(r, buf, sizeof buf, &n) && n) {
+                    if (fwrite(buf, 1, n, f) != n) { ok = 0; break; }
+                    got += n;
+                    if (progress) progress(got, 0);
+                }
+                if (fclose(f) != 0) ok = 0;
+                if (!ok) remove(dest_path);
+            }
+        }
+        WinHttpCloseHandle(r);
+    }
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    return ok ? 0 : -1;
 }

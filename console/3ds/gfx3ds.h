@@ -9,6 +9,7 @@ void gfx_wake(void);        /* ends that */
 int gfx_fineness(void);     /* 0 to 2 */
 float gfx_chip_ms(void);    /* the graphics chip's time for the last picture */
 extern int gfx_fixed;
+extern int gfx_aspect;      /* 0: PSP (30:17), 1: 4:3 */
 extern float gfx_slider;
 const void *gfx_shot(uint32_t *bytes);
 #endif

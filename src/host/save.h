@@ -9,4 +9,7 @@ void save_start(void);
 int save_on_save(void);
 int save_on_load(void);
 
+/* Triggers a silent autosave via the game's native save state machine. */
+void save_autosave(void);
+
 #endif

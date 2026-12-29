@@ -37,3 +37,8 @@ int http_ask(const char *method, const char *url, const char *bearer, const char
     (*e)->PopLocalFrame(e, NULL);
     return status;
 }
+
+int http_download(const char *url, const char *dest_path, void (*progress)(uint64_t got, uint64_t total)) {
+    (void)url; (void)dest_path; (void)progress;
+    return -1; /* Android opens the release APK/page URL in the browser/system installer */
+}

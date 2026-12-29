@@ -28,6 +28,8 @@ typedef struct {
     uint8_t look, depth, cull, sampler;
     gpu_texture *texture;                   /* unless LOOK_PLAIN */
     int cut[4];                             /* scissor: x, y, w, h */
+    int ft_part;                            /* FT_PART_* when gpu_picture.ft_on */
+    float ft_lit, ft_additive, ft_dancer, ft_tri_size;
 } gpu_draw;
 
 enum { GPU_OVERS = 480 };
@@ -44,6 +46,11 @@ typedef struct {
     int count;
     gpu_over over[GPU_OVERS];                       /* premultiplied */
     int overs;
+    int ft_on;                              /* non-zero: run Project Diva Future Tone shader pipeline */
+    float ft_proj[4];                       /* 1/P00, 1/P11, A, B */
+    int ft_frame;                           /* noise frame counter (0..63) */
+    const float (*ft_normals)[3];           /* optional smooth view-space normals (one per vertex in `now`) */
+    int ft_normal_count;
 } gpu_picture;
 
 /* What SDL_CreateWindow is to be told. */

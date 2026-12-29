@@ -8,7 +8,7 @@
 
 /* Of curl/curl.h, whose numbers never change. */
 enum { OPT_WRITEDATA = 10001, OPT_URL = 10002, OPT_WRITEFUNCTION = 20011, OPT_COPYPOSTFIELDS = 10165, OPT_USERAGENT = 10018, OPT_HTTPHEADER = 10023,
-       OPT_CUSTOMREQUEST = 10036, OPT_NOSIGNAL = 99, OPT_CONNECTTIMEOUT = 78, OPT_TIMEOUT = 13, INFO_RESPONSE_CODE = 0x200002, GLOBAL_ALL = 3 };
+       OPT_CUSTOMREQUEST = 10036, OPT_FOLLOWLOCATION = 52, OPT_NOSIGNAL = 99, OPT_CONNECTTIMEOUT = 78, OPT_TIMEOUT = 13, INFO_RESPONSE_CODE = 0x200002, GLOBAL_ALL = 3 };
 
 static struct {
     int there;
@@ -57,7 +57,7 @@ int http_ask(const char *method, const char *url, const char *bearer, const char
     g_curl.setopt(c, OPT_URL, url);
     if (body) g_curl.setopt(c, OPT_COPYPOSTFIELDS, body);
     g_curl.setopt(c, OPT_CUSTOMREQUEST, method);
-    g_curl.setopt(c, OPT_USERAGENT, "megpoid");
+    g_curl.setopt(c, OPT_USERAGENT, "Megpoid-the-Music/updater");
     if (heads) g_curl.setopt(c, OPT_HTTPHEADER, heads);
     g_curl.setopt(c, OPT_NOSIGNAL, 1L);
     g_curl.setopt(c, OPT_CONNECTTIMEOUT, 15L);
@@ -69,4 +69,40 @@ int http_ask(const char *method, const char *url, const char *bearer, const char
     if (heads) g_curl.drop(heads);
     g_curl.cleanup(c);
     return (int)status;
+}
+
+typedef struct { FILE *f; uint64_t got; void (*progress)(uint64_t, uint64_t); } dl_state;
+static size_t dl_write(char *d, size_t one, size_t n, void *arg) {
+    dl_state *st = arg;
+    const size_t w = fwrite(d, one, n, st->f);
+    st->got += (uint64_t)(w * one);
+    if (st->progress) st->progress(st->got, 0);
+    return w;
+}
+
+int http_download(const char *url, const char *dest_path, void (*progress)(uint64_t got, uint64_t total)) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, look);
+    if (!g_curl.there) return -1;
+    FILE *f = fopen(dest_path, "wb");
+    if (!f) return -1;
+    void *c = g_curl.init();
+    if (!c) { fclose(f); remove(dest_path); return -1; }
+    dl_state st = { f, 0, progress };
+    long status = 0;
+    g_curl.setopt(c, OPT_URL, url);
+    g_curl.setopt(c, OPT_USERAGENT, "Megpoid-the-Music/updater");
+    g_curl.setopt(c, OPT_FOLLOWLOCATION, 1L);
+    g_curl.setopt(c, OPT_NOSIGNAL, 1L);
+    g_curl.setopt(c, OPT_CONNECTTIMEOUT, 15L);
+    g_curl.setopt(c, OPT_TIMEOUT, 120L);
+    g_curl.setopt(c, OPT_WRITEFUNCTION, dl_write);
+    g_curl.setopt(c, OPT_WRITEDATA, &st);
+    const int bad = g_curl.perform(c);
+    if (!bad) g_curl.getinfo(c, INFO_RESPONSE_CODE, &status);
+    g_curl.cleanup(c);
+    const int ok = !bad && status >= 200 && status < 300 && fclose(f) == 0;
+    if (bad || status < 200 || status >= 300) fclose(f);
+    if (!ok) remove(dest_path);
+    return ok ? 0 : -1;
 }

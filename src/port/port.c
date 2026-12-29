@@ -331,10 +331,35 @@ void thread_punctual(void) {
 /* ---- files ------------------------------------------------------------------------- */
 
 int make_dir(const char *path) {
+    char partial[2048];
+    if (!path || !*path) return -1;
+    snprintf(partial, sizeof partial, "%s", path);
+    for (char *p = partial + 1; *p; p++) {
+        if (*p != '/' && *p != '\\') continue;
+        if (p[-1] == ':') continue;
+        const char c = *p;
+        *p = '\0';
 #ifdef _WIN32
-    return mkdir(path);
+        mkdir(partial);
 #else
-    return mkdir(path, 0755);
+        mkdir(partial, 0755);
+#endif
+        *p = c;
+    }
+#ifdef _WIN32
+    return mkdir(partial);
+#else
+    return mkdir(partial, 0755);
+#endif
+}
+
+int replace_file(const char *from, const char *to) {
+#ifdef _WIN32
+    if (MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+    DeleteFileA(to);
+    return MoveFileA(from, to) ? 0 : -1;
+#else
+    return rename(from, to);
 #endif
 }
 

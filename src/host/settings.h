@@ -14,7 +14,7 @@ typedef enum {
     SET_VSYNC,
     SET_FILTER,        /* 3D textures: 0 as on the PSP, 1 smooth, 2 also sharp at an angle */
     SET_GRAPHICS,      /* menu graphics and text: 0 the PSP's, 1 redrawn */
-    SET_ASPECT,        /* 0 the PSP's shape, 1 fill the window */
+    SET_ASPECT,        /* 0 the PSP's shape, 1 fill the window, 2 4:3 */
     SET_FULLSCREEN,
     SET_SHOW_FPS,
     SET_ICONS,         /* button pictures: 0 follow the controller, then input.h's kinds + 1 */
@@ -28,6 +28,9 @@ typedef enum {
     SET_TOUCH,         /* buttons on the screen: 0 when it is touched, 1 always, 2 never */
     SET_TOUCH_SIZE,    /* 0 small, 1 medium, 2 large */
     SET_TOUCH_ALPHA,   /* 0 faint, 1 medium, 2 strong */
+    SET_FT_SHADER,     /* 0 original, 1 Project Diva Future Tone style shader */
+    SET_DIVA_SOUND,    /* 0 original note sound, 1 Project DIVA note sound (DivaNoteSound.VAG) */
+    SET_UPDATE_SILENCE,/* 0 check GitHub releases on launch, 1 silence update prompt forever */
     SET_COUNT
 } setting;
 

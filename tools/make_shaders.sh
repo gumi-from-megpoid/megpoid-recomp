@@ -11,4 +11,11 @@ GLSLC=$(command -v glslc || ls ../../../build/toolchains/android-sdk/ndk/*/shade
     for l in 0 1 2 3; do one GAME_FRAG$l -DLOOK=$l game.frag; done
     one FLAT_VERT flat.vert
     for l in 0 1; do one FLAT_FRAG$l -DSOLID=$l flat.frag; done
+    one FT_SURF_VERT ft_surface.vert
+    for l in 0 1 2; do one FT_SURF_FRAG$l -DLOOK=$l ft_surface.frag; done
+    one FT_FULL_VERT ft_full.vert
+    one FT_BRIGHT_FRAG ft_bright.frag
+    one FT_DOWN_FRAG -DUP=0 ft_blur.frag
+    one FT_UP_FRAG -DUP=1 ft_blur.frag
+    one FT_TONE_FRAG ft_tone.frag
 } > ../shaders_spv.h

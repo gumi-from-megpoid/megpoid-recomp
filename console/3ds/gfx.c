@@ -32,6 +32,7 @@ static uint32_t g_at;
 static int g_which, g_drawing, g_drawn, g_wide;
 static uint32_t g_w, g_h, g_fine;  /* the picture on its side: g_w is the screen's height, 240 or 480, and g_h its width, 400 or 800 */
 static uint32_t g_frame = 1;
+int gfx_aspect;
 gfx_counts gfx_count;
 
 /* ---- depth, on a New 3DS whose slider is up. Both eyes' pictures are halves of the one that is as wide as the screen can be,
@@ -733,8 +734,10 @@ static void begin(void) {
     set_fine(g_fine);
     C3D_FrameBufAttrib(&g_target->frameBuf, (u16)ACROSS(g_w), (u16)g_h, false);
     C3D_SetFrameBuf(&g_target->frameBuf);
-    /* the picture keeps its shape: 480x272 on 400x240 */
-    C3D_SetViewport(6 * g_w / 240, 0, 227 * g_w / 240, g_depth > 0 ? 400 : g_h);
+    /* the picture keeps its shape: 480x272 on 400x240, or centered 4:3 (320x240) */
+    const u32 vw = g_depth > 0 ? 400 : g_h;
+    if (gfx_aspect == 1) C3D_SetViewport(0, 40 * vw / 400, g_w, 320 * vw / 400);
+    else C3D_SetViewport(6 * g_w / 240, 0, 227 * g_w / 240, vw);
     g_cut.on = 0;
     g_deep = 0;
     C3D_BindProgram(&g_program);

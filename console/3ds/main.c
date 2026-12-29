@@ -239,6 +239,12 @@ static void lower_start(void) {
     u8 language = CFG_LANGUAGE_EN;
     if (R_SUCCEEDED(cfguInit())) { CFGU_GetSystemLanguage(&language); cfguExit(); }
     rt_english = language != CFG_LANGUAGE_JP;           /* only a Japanese console starts in Japanese */
+    {
+        char asp[8] = "";
+        FILE *af = fopen("data/aspect", "rb");
+        if (af) { fread(asp, 1, sizeof asp - 1, af); fclose(af); }
+        gfx_aspect = !strncmp(asp, "4:3", 3);
+    }
 #ifdef SCRIPT
     if (!access(MINE "/english", F_OK)) rt_english = 1;
     if (!access(MINE "/japanese", F_OK)) rt_english = 0;
@@ -338,9 +344,18 @@ static void buttons(void) {
         S[i].b = 0;
     }
 #endif
-    static int switched;
+    static int switched, switched_aspect;
     if ((b & 0x301) == 0x301) { if (!switched) rt_english = !rt_english; switched = 1; b &= ~0x301u; }      /* L, R and SELECT, as on a PS2 */
     else switched = 0;
+    if ((b & 0x340) == 0x340) {
+        if (!switched_aspect) {
+            gfx_aspect = !gfx_aspect;
+            FILE *af = fopen("data/aspect", "wb");
+            if (af) { fputs(gfx_aspect ? "4:3" : "wide", af); fclose(af); }
+        }
+        switched_aspect = 1;
+        b &= ~0x340u;
+    } else switched_aspect = 0;
     b |= lower_buttons(touched, touch.px, touch.py, b | (x < 64 ? 0x80u : x > 191 ? 0x20u : 0) | (y < 64 ? 0x10u : y > 191 ? 0x40u : 0));
     if (b & B_LANGUAGE) { rt_english = !rt_english; b &= ~B_LANGUAGE; }
     psp_ctrl_set(b, (uint8_t)x, (uint8_t)y);

@@ -44,11 +44,14 @@ static void go(question to) {
 }
 
 static void look(void) {
-    char s[8];
+    char s[8], done[8];
+    settings_text("onboarded", done, sizeof done);
+    if (atoi(done) != 0) { g_at = DONE; return; }
     settings_text(KEY, s, sizeof s);
     const int at = atoi(s);
     if (at > UNKNOWN && at <= DONE) g_at = (question)at;
-    else go(save_there() ? DONE : NAME);        /* who has played before knows it all */
+    else if (save_there()) { settings_set_text("onboarded", "1"); go(DONE); }
+    else go(NAME);
 }
 
 static void ask(const char *title, const char *text, const char *yes, const char *no) {
@@ -96,7 +99,7 @@ static void questions(void) {
         break;
     case TUTORIAL:
         if (!g_asked) ask(say("Tutorial", "チュートリアル"), say("Play the tutorial?", "チュートリアルをプレイしますか？"), say("Play", "プレイする"), say("Skip", "スキップ"));
-        else if ((a = answer()) >= 0) { go(DONE); if (a) stage_tutorial(); }
+        else if ((a = answer()) >= 0) { settings_set_text("onboarded", "1"); go(DONE); if (a) stage_tutorial(); }
         break;
     default: break;
     }

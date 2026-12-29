@@ -5,6 +5,7 @@
 #include "../rt/rt.h"
 #include "ps2.h"
 #include "english.h"
+#include "gumi_icon.h"
 #define NEWLIB_PORT_AWARE
 #include <audsrv.h>
 #include <dirent.h>
@@ -220,12 +221,19 @@ static struct { void *to; size_t n, got; FILE *f; volatile int done; int go, whe
 static int g_reading;
 /* The language last chosen is kept on the memory card, which takes long: the thread that reads does it when it has nothing to read. */
 #define LANGUAGE SAVES "/LANGUAGE"
-static volatile int g_keep;
+#define ASPECT   SAVES "/ASPECT"
+static volatile int g_keep, g_keep_aspect;
 static void keep_language(void) {
     g_keep = 0;
     mkdir(SAVES, 0777);
     const int f = open(LANGUAGE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (f >= 0) { write(f, rt_english ? "en" : "ja", 2); close(f); }
+}
+static void keep_aspect(void) {
+    g_keep_aspect = 0;
+    mkdir(SAVES, 0777);
+    const int f = open(ASPECT, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (f >= 0) { write(f, gfx_wide ? "16:9" : "4:3", gfx_wide ? 4 : 3); close(f); }
 }
 /* A song's music is read in pieces of one size, one behind the other, each when it is almost too late. So when a second
  * such piece has been asked for the next is read right after it, and is here when the game wants it. The file is then
@@ -262,7 +270,7 @@ static void reader(void *x) {
     (void)x;
     for (;;) {
         PHASE(1, 0);
-        while (g_read.done) { if (g_keep) keep_language(); else WaitSema(g_read.go); }
+        while (g_read.done) { if (g_keep) keep_language(); else if (g_keep_aspect) keep_aspect(); else WaitSema(g_read.go); }
         PHASE(1, 1);
         FILE *const f = g_read.f;
         const size_t n = g_read.n;
@@ -414,7 +422,7 @@ static uint32_t script(void) {              /* a test: "seconds:button" lines in
 static void buttons(void) {
     uint32_t b = 0;
     uint8_t x = 128, y = 128;
-    uint32_t other = 0;                     /* the other language: the right stick pressed, or select with L and R */
+    uint32_t other = 0, toggle_aspect = 0;                     /* the other language: the right stick pressed, or select with L and R; L2+R2+SELECT toggles 4:3/16:9 */
     for (int i = 0; i < g_pads; i++) {
         static int analog[2];
         struct padButtonStatus s;
@@ -424,6 +432,7 @@ static void buttons(void) {
         if (!analog[i]) analog[i] = padSetMainMode(i, 0, PAD_MMODE_DUALSHOCK, PAD_MMODE_UNLOCK);
         if (!padRead(i, 0, &s)) continue;
         const uint32_t h = 0xFFFFu ^ s.btns;
+        if ((h & 0x301) == 0x301) toggle_aspect = 1;
         other |= h & 4;
         b |= (h & 0xF0F9) | (h & 0x500 ? 0x100 : 0) | (h & 0xA00 ? 0x200 : 0);
         if (s.mode >> 4 == 7 && (s.ljoy_h < 100 || s.ljoy_h > 156 || s.ljoy_v < 100 || s.ljoy_v > 156)) { x = s.ljoy_h; y = s.ljoy_v; }
@@ -431,7 +440,15 @@ static void buttons(void) {
 #ifdef SCRIPT
     { const uint32_t s = script(); b |= s & ~4u; other |= s & 4; }
 #endif
-    if ((b & 0x301) == 0x301) { other = 1; b &= ~0x301u; }
+    static int held_aspect;
+    if (toggle_aspect && !held_aspect) {
+        gfx_set_wide(!gfx_wide);
+        g_keep_aspect = 1;
+        SignalSema(g_read.go);
+        b &= ~0x301u;
+    }
+    held_aspect = toggle_aspect != 0;
+    if (!toggle_aspect && (b & 0x301) == 0x301) { other = 1; b &= ~0x301u; }
     static int held;
     if (other && !held) {
         rt_english = !rt_english;
@@ -819,6 +836,13 @@ int main(int argc, char **argv) {
     }
     mark("modules");
     gfx_wide = configGetTvScreenType() == 2;
+    {
+        char asp[8] = "";
+        const int af = open(ASPECT, O_RDONLY);
+        if (af >= 0) { read(af, asp, sizeof asp - 1); close(af); }
+        if (!strncmp(asp, "4:3", 3)) gfx_wide = 0;
+        else if (!strncmp(asp, "16:9", 4)) gfx_wide = 1;
+    }
     if (gfx_init()) return 1;
 
     mark("gfx");
@@ -890,6 +914,17 @@ int main(int argc, char **argv) {
     if ((there = open("host:check", O_RDONLY)) >= 0) { close(there); card_check(); plat_log("threads 0"); SleepThread(); }
 #endif
     mkdir(CARD, 0777);
+    {
+        struct stat ist;
+        if (stat(SAVES "/icon.sys", &ist) != 0) {
+            const int f = open(SAVES "/icon.sys", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (f >= 0) { write(f, PS2_ICON_SYS, PS2_ICON_SYS_SIZE); close(f); }
+        }
+        if (stat(SAVES "/gumi.ico", &ist) != 0) {
+            const int f = open(SAVES "/gumi.ico", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+            if (f >= 0) { write(f, PS2_GUMI_ICO, PS2_GUMI_ICO_SIZE); close(f); }
+        }
+    }
     {
         char was[2] = "";                   /* until one is chosen the console's own language says */
         const int f = open(LANGUAGE, O_RDONLY);
