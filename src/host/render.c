@@ -15,6 +15,7 @@
 #include "pace.h"
 #include "scroll.h"
 #include "settings.h"
+#include "stage.h"
 #include "tex_row.h"
 #include "window.h"
 #include "../port/port.h"
@@ -399,15 +400,28 @@ static FILE *g_frame_log;
 static double g_taking;
 static int g_taken;
 
+/* Hash only the CLUT entries this texture format actually indexes, so leftover entries
+ * from earlier 256-colour palettes do not thrash g_textures / art_kept on T4 (16-colour) textures. */
+static uint64_t hash_clut(const psp_draw_state *st) {
+    if (!is_indexed(st->tex_fmt) || !st->clut) return 0;
+    const int n = st->tex_fmt == PSP_TPSM_T4 ? 16 : 256;
+    uint32_t used[256];
+    for (int i = 0; i < n; i++) {
+        const uint32_t at = ((uint32_t)i >> st->clut_shift & (uint32_t)st->clut_mask) | (uint32_t)st->clut_start << 4;
+        uint32_t c = 0;
+        if (st->clut_fmt == 3) memcpy(&c, st->clut + (at & 255) * 4, 4);
+        else memcpy(&c, st->clut + (at & 511) * 2, 2);
+        used[i] = c;
+    }
+    const uint32_t meta[2] = { (uint32_t)st->clut_fmt, (uint32_t)n };
+    return hash_bytes((const uint8_t *)used, (size_t)n * sizeof *used) ^ hash_bytes((const uint8_t *)meta, sizeof meta);
+}
+
 static texture *get_texture(const psp_draw_state *st) {
     texture *copy = copied(st);
     if (copy) return copy;
     /* What the colours are read through is part of what the texture is. */
-    uint64_t clut = 0;
-    if (is_indexed(st->tex_fmt) && st->clut) {
-        const int modes[4] = { st->clut_fmt, st->clut_shift, st->clut_mask, st->clut_start };
-        clut = hash_bytes(st->clut, 1024) ^ hash_bytes((const uint8_t *)modes, sizeof modes);
-    }
+    const uint64_t clut = hash_clut(st);
     const int mips = !st->through;
     if (g_live >= TEX_LIVE) forget_textures();
     const uint32_t slot = (st->tex_addr * 2654435761u) ^ (uint32_t)clut ^ ((uint32_t)st->tex_w << 3) ^
@@ -882,7 +896,11 @@ static void fit(int w, int h, double out[4]) {
 /* The draws of the frame, on tw by th pixels: `at` is where the PSP's screen is on them. `when` it is seen. */
 static float (*g_ft_normals)[3];
 static int g_ft_normal_cap;
+static float *g_ft_areas;
+static int *g_ft_3d_tris;
+static int g_ft_draw_cap;
 static int g_ft_frame;
+static float g_ft_scale = 1.0f;
 
 static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when, const double at[4], int filter) {
     static gpu_draw *draws;
@@ -895,19 +913,43 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
     p->now = f->buffer;
     p->before = from && from->buffer ? from->buffer : f->buffer;
     p->draws = draws;
+    float ft_scale = g_ft_scale;
     if (p->ft_on) {
         if (f->vertices > g_ft_normal_cap) {
             g_ft_normal_cap = f->vertices + 2048;
             if (!(g_ft_normals = realloc(g_ft_normals, (size_t)g_ft_normal_cap * sizeof *g_ft_normals))) abort();
         }
+        if (f->count > g_ft_draw_cap) {
+            g_ft_draw_cap = f->count + 256;
+            if (!(g_ft_areas = realloc(g_ft_areas, (size_t)g_ft_draw_cap * sizeof *g_ft_areas))) abort();
+            if (!(g_ft_3d_tris = realloc(g_ft_3d_tris, (size_t)g_ft_draw_cap * sizeof *g_ft_3d_tris))) abort();
+        }
         p->ft_normals = g_ft_normals;
         p->ft_normal_count = f->vertices;
+        ft_fit_depth_proj(f->v, f->vertices, p->ft_proj);
+        int scan_prev_tris = 0;
+        for (int i = 0; i < f->count; i++) {
+            const draw *d = &f->draws[i];
+            float area = 0.0f;
+            int tris_3d = 0;
+            ft_compute_normals(f->v, d->first, d->count, p->ft_proj, g_ft_normals + d->first, &area, &tris_3d);
+            g_ft_areas[i] = area;
+            g_ft_3d_tris[i] = tris_3d;
+            const int tris = d->count / 3;
+            if (!d->through && tris_3d > 0 && (d->depth & DEPTH_WRITE) != 0) {
+                if (tris == 0x10 && scan_prev_tris == 0x4E && area > 1e-6f) {
+                    ft_scale = 0.0128f / area;
+                    g_ft_scale = ft_scale;
+                }
+                scan_prev_tris = tris;
+            }
+        }
     }
     const double sx = at[2] / W, sy = at[3] / H;
     float tick;
     const int music = notes_tick(when, &tick);
     int prev_tris = 0;
-    float prev_edge = 0.0f;
+    const int ft_debug = p->ft_on && getenv("MEGPOID_FT_DEBUG") != NULL;
     for (int i = 0; i < f->count; i++) {
         const draw *d = &f->draws[i];
         const int x0 = (int)fmax(0, floor(at[0] + d->scissor[0] * sx + 0.5)), x1 = (int)fmin(p->tw, floor(at[0] + fmin(W, d->scissor[2]) * sx + 0.5));
@@ -922,11 +964,25 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
         int ft_part = FT_PART_OTHER;
         float ft_lit = 0.0f, ft_add = 0.0f, ft_dancer = 0.0f, ft_tri = 0.0f;
         if (p->ft_on) {
-            ft_compute_normals(f->v, d->first, d->count, p->ft_proj, g_ft_normals + d->first, &ft_tri);
-            ft_classify_draw(d->count, d->through, d->blend, d->blend_colour, d->depth, ft_tri, prev_tris, prev_edge,
-                             &ft_part, &ft_lit, &ft_add, &ft_dancer);
-            prev_tris = d->count / 3;
-            prev_edge = ft_tri;
+            ft_classify_draw(d->count, d->through, d->blend, d->blend_colour, d->depth,
+                             g_ft_areas[i], g_ft_3d_tris[i], ft_scale, prev_tris,
+                             &ft_part, &ft_lit, &ft_add, &ft_dancer, &ft_tri);
+            if (!d->through && g_ft_3d_tris[i] > 0 && (d->depth & DEPTH_WRITE) != 0)
+                prev_tris = d->count / 3;
+            if (ft_debug && (ft_part == FT_PART_IRIS || ft_part == FT_PART_BROW || (d->count / 3) == 0x10 || (d->count / 3) == 0x4E)) {
+                float umin = 1e9f, umax = -1e9f, vmin = 1e9f, vmax = -1e9f;
+                for (int k = 0; k < d->count; k++) {
+                    const float u = f->v[d->first + k].uv[0], vv = f->v[d->first + k].uv[1];
+                    if (u < umin) umin = u; if (u > umax) umax = u;
+                    if (vv < vmin) vmin = vv; if (vv > vmax) vmax = vv;
+                }
+                static int dbg_n;
+                if (dbg_n++ < 60)
+                    fprintf(stderr, "FT draw[%d] tris=0x%X 3d=%d part=%d dancer=%.2f area=%.6f scale=%.4f tri_sz=%.5f proj=(%.4f,%.4f,%.4f,%.4f) uv=[%.1f..%.1f, %.1f..%.1f] blend=0x%x\n",
+                            i, d->count / 3, g_ft_3d_tris[i], ft_part, ft_dancer, g_ft_areas[i], ft_scale, ft_tri,
+                            p->ft_proj[0], p->ft_proj[1], p->ft_proj[2], p->ft_proj[3],
+                            umin, umax, vmin, vmax, d->blend);
+            }
         }
         gpu_draw *g = &draws[p->count++];
         *g = (gpu_draw){ .first = d->first, .count = d->count, .was = moves ? d->was : -1, .m = { t, moves, moves && d->was_uv, 0 }, .s = d->s,

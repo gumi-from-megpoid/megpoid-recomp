@@ -202,9 +202,27 @@ static void test_song(void) {
     if (begun == 3 && g.step == STAGE_READY) { stage_go(); begun = 1; }
 }
 
+static void sync_volumes(void) {
+    const int bgm = settings_get(SET_VOL_BGM) * 10;
+    const int se  = settings_get(SET_VOL_SE) * 10;
+    const int gse = settings_get(SET_VOL_GAME_SE) * 10;
+    const uint32_t gptr = game();
+    const uint32_t pptr = gptr ? psp_read32(gptr + PLAYER) : 0;
+    const uint32_t player = pptr ? psp_read32(pptr) : 0;
+    if (player) {
+        psp_write32(player + 0x74u, (uint32_t)bgm);
+        psp_write32(player + 0x78u, (uint32_t)se);
+        psp_write32(player + 0x7Cu, (uint32_t)gse);
+    }
+    psp_write32(0x08CDFA00u, psp_f32_to_bits((float)bgm / 100.0f));
+    const int active_se = (g.where == AT_SONG) ? gse : se;
+    psp_write32(0x08CE1CF8u, psp_f32_to_bits((float)active_se / 100.0f));
+}
+
 int stage_on_frame(void) {
     pace_frame();
     { extern void sas_set_diva_sound(int on); sas_set_diva_sound(settings_get(SET_DIVA_SOUND)); }
+    sync_volumes();
     test_song();
     unlock_on_frame();
     walk();

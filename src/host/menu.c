@@ -23,16 +23,16 @@
 #include <string.h>
 
 /* The parts of the page, in units (look.h) from the left and top of its middle 960 by 544. */
-enum { TABS_Y = 60, TAB_W = 186, TAB_H = 28, TAB_GAP = 10, TABS_X = 93, PANEL_X = 60, PANEL_Y = 100, PANEL_W = 840, PANEL_H = 434,
+enum { TABS_Y = 60, TAB_W = 148, TAB_H = 28, TAB_GAP = 8, TABS_X = 94, PANEL_X = 60, PANEL_Y = 100, PANEL_W = 840, PANEL_H = 434,
        ROWS_Y = PANEL_Y + 10, ROW_H = 32, SHOWN = 12, NAME_X = PANEL_X + 18, NAME_W = 330, VALUE_X = NAME_X + NAME_W + 20, VALUE_W = 432, FOOT_Y = ROWS_Y + SHOWN * ROW_H + 6 };
-enum { TAB_GRAPHICS, TAB_CONTROLS, TAB_GENERAL, TAB_MODS, TABS };
+enum { TAB_GRAPHICS, TAB_AUDIO, TAB_CONTROLS, TAB_GENERAL, TAB_MODS, TABS };
 
 static const char *say(both b) { return look_say(b); }
 
 typedef struct {
     setting which;
     both name;
-    both choice[9];
+    both choice[11];
 } option;
 
 static const both OFF = { "Off", "オフ" }, ON = { "On", "オン" }, UNSAVED = { "Unsaved progress will be lost", "セーブしていない内容は失われます" };
@@ -57,6 +57,18 @@ static const option GRAPHICS[] = {
 #endif
     { SET_SHOW_FPS, { "Show FPS", "FPS表示" }, { OFF, ON } },
 };
+static const option AUDIO[] = {
+    { SET_VOL_BGM, { "BGM volume", "BGM音量" },
+      { { "0%", "0%" }, { "10%", "10%" }, { "20%", "20%" }, { "30%", "30%" }, { "40%", "40%" }, { "50%", "50%" },
+        { "60%", "60%" }, { "70%", "70%" }, { "80%", "80%" }, { "90%", "90%" }, { "100%", "100%" } } },
+    { SET_VOL_SE, { "Menu SE volume", "SE音量" },
+      { { "0%", "0%" }, { "10%", "10%" }, { "20%", "20%" }, { "30%", "30%" }, { "40%", "40%" }, { "50%", "50%" },
+        { "60%", "60%" }, { "70%", "70%" }, { "80%", "80%" }, { "90%", "90%" }, { "100%", "100%" } } },
+    { SET_VOL_GAME_SE, { "Rhythm SE volume", "ゲームSE音量" },
+      { { "0%", "0%" }, { "10%", "10%" }, { "20%", "20%" }, { "30%", "30%" }, { "40%", "40%" }, { "50%", "50%" },
+        { "60%", "60%" }, { "70%", "70%" }, { "80%", "80%" }, { "90%", "90%" }, { "100%", "100%" } } },
+    { SET_DIVA_SOUND, { "Note hit sound", "ノーツ音" }, { { "Original", "オリジナル" }, { "Project DIVA", "Project DIVA" } } },
+};
 static const option GENERAL[] = {
 #ifdef PORT_PHONE
     { SET_LANGUAGE, { "Language", "言語 / Language" }, { { "日本語", "日本語" }, { "English", "English" } } },
@@ -75,11 +87,10 @@ static const option GENERAL[] = {
     { SET_DISCORD, { "Discord status", "Discordステータス" }, { OFF, ON } },
 #endif
     { SET_SCORES, { "Upload high scores (public)", "ハイスコアの送信（公開）" }, { OFF, ON } },
-    { SET_DIVA_SOUND, { "Note hit sound", "ノーツ音" }, { { "Original", "オリジナル" }, { "Project DIVA", "Project DIVA" } } },
     { SET_UNLOCK, { "Unlock everything", "すべて解放" }, { OFF, ON } },
 };
 static const option DUMP = { SET_DUMP, { "Dump textures", "テクスチャを保存" }, { OFF, ON } };
-enum { OPTIONS_G = sizeof GRAPHICS / sizeof *GRAPHICS, OPTIONS_N = sizeof GENERAL / sizeof *GENERAL };
+enum { OPTIONS_G = sizeof GRAPHICS / sizeof *GRAPHICS, OPTIONS_A = sizeof AUDIO / sizeof *AUDIO, OPTIONS_N = sizeof GENERAL / sizeof *GENERAL };
 enum {
     ACT_NAME = OPTIONS_N, ACT_SERVER, ACT_UPDATE,
 #if defined(MEGPOID_PLAYER) && !defined(PORT_PHONE)
@@ -120,6 +131,7 @@ void menu_notice(const char *english, const char *japanese) {
 static int rows(void) {
     switch (g_tab) {
     case TAB_GRAPHICS: return OPTIONS_G + 1;
+    case TAB_AUDIO: return OPTIONS_A;
     case TAB_CONTROLS: return IN_COUNT + 1;
     case TAB_GENERAL: return GENERAL_ROWS;
     default: return mods_count() + 2;
@@ -128,6 +140,7 @@ static int rows(void) {
 
 static const option *option_at(int row) {
     if (g_tab == TAB_GRAPHICS && row) return &GRAPHICS[row - 1];
+    if (g_tab == TAB_AUDIO && row < OPTIONS_A) return &AUDIO[row];
     if (g_tab == TAB_GENERAL && row < OPTIONS_N) return &GENERAL[row];
     if (g_tab == TAB_MODS && row == mods_count()) return &DUMP;
     return NULL;
@@ -300,7 +313,7 @@ static const char *state(void) {
 }
 
 static void draw_page(CGContextRef c, const look_page *p) {
-    static const both TAB[TABS] = { { "Graphics", "グラフィック" }, { "Controls", "操作" }, { "General", "一般" }, { "Mods", "MOD" } };
+    static const both TAB[TABS] = { { "Graphics", "グラフィック" }, { "Audio", "オーディオ" }, { "Controls", "操作" }, { "General", "一般" }, { "Mods", "MOD" } };
     static const look_hint HINT[] = { { IN_CIRCLE, IN_COUNT, { "OK", "決定" } }, { IN_LEFT, IN_RIGHT, { "Change", "変更" } }, { IN_L, IN_R, { "Section", "項目" } },
                                       { IN_CROSS, IN_COUNT, { "Back", "戻る" } }, { IN_COUNT, IN_COUNT, { "", "" } } };
     look_bar(c, p->w, say((both){ "Settings", "システム設定" }), HINT);

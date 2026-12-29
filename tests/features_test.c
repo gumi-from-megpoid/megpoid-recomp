@@ -27,29 +27,59 @@ static void test_ftshader(void) {
 
     vertex v[3] = {
         { .pos = { 120.0f, 100.0f, 1000.0f, 1.0f } },
-        { .pos = { 360.0f, 100.0f, 1000.0f, 1.0f } },
-        { .pos = { 240.0f, 200.0f, 1000.0f, 1.0f } },
+        { .pos = { 360.0f, 100.0f, 1100.0f, 1.2f } },
+        { .pos = { 240.0f, 200.0f, 1200.0f, 1.4f } },
     };
     float norms[3][3];
-    float tri_sz = 0.0f;
-    ft_compute_normals(v, 0, 3, proj, norms, &tri_sz);
-    assert(tri_sz > 0.0f);
+    float avg_area = 0.0f;
+    int tris_3d = 0;
+    ft_compute_normals(v, 0, 3, proj, norms, &avg_area, &tris_3d);
+    assert(tris_3d == 1 && avg_area > 0.0f);
     for (int i = 0; i < 3; i++) {
         const float len = sqrtf(norms[i][0] * norms[i][0] + norms[i][1] * norms[i][1] + norms[i][2] * norms[i][2]);
         assert(fabsf(len - 1.0f) < 1e-3f);
     }
 
+    /* Depth projection fit check (non-flat vertices with distinct w). */
+    float fitted[4] = { proj[0], proj[1], 0.0f, 0.0f };
+    vertex dv[3] = {
+        { .pos = { 100.0f, 100.0f, 32768.0f, 1.0f } },
+        { .pos = { 200.0f, 100.0f, 16384.0f, 2.0f } },
+        { .pos = { 150.0f, 200.0f, 16384.0f, 2.0f } },
+    };
+    ft_fit_depth_proj(dv, 3, fitted);
+    assert(fabsf(fitted[3]) > 0.1f);
+
     int part = -1;
-    float lit = 0, add = 0, dancer = 0;
+    float lit = 0, add = 0, dancer = 0, tri_sz = 0;
     /* Additive: BLEND_ON | op=0 (ADD) | dst=FIX (10) | constant=0xFFFFFF */
-    ft_classify_draw(6, 0, BLEND_ON | (2u << 4) | (10u << 8), 0xFFFFFFu, DEPTH_WRITE, 0.05f, 0, 0.0f, &part, &lit, &add, &dancer);
+    ft_classify_draw(6, 0, BLEND_ON | (2u << 4) | (10u << 8), 0xFFFFFFu, DEPTH_WRITE, 0.05f, 2, 1.0f, 0,
+                     &part, &lit, &add, &dancer, &tri_sz);
     assert(add > 0.5f && lit < 0.5f);
     /* Non-additive (dst = ONE_MINUS_SRC_COLOR = 1) must NOT be misclassified as additive */
-    ft_classify_draw(0x4E * 3, 0, BLEND_ON | (2u << 4) | (1u << 8), 0x000000u, DEPTH_WRITE, 0.005f, 0, 0.0f, &part, &lit, &add, &dancer);
+    ft_classify_draw(0x4E * 3, 0, BLEND_ON | (2u << 4) | (1u << 8), 0x000000u, DEPTH_WRITE, 0.005f, 0x4E, 1.0f, 0,
+                     &part, &lit, &add, &dancer, &tri_sz);
     assert(add < 0.5f && lit > 0.5f && part == FT_PART_BROW && dancer > 0.5f);
-    /* Iris check */
-    ft_classify_draw(0x52 * 3, 0, 0, 0, DEPTH_WRITE, 0.015f, 0, 0.0f, &part, &lit, &add, &dancer);
-    assert(part == FT_PART_IRIS && dancer > 0.5f);
+    /* Iris check: 0x10 tris immediately after 0x4E (matches FUN_1d23d4e20) */
+    ft_classify_draw(0x10 * 3, 0, 0, 0, DEPTH_WRITE, 0.0128f, 0x10, 1.0f, 0x4E,
+                     &part, &lit, &add, &dancer, &tri_sz);
+    assert(part == FT_PART_IRIS && dancer > 0.5f && fabsf(tri_sz - 0.0128f) < 1e-5f);
+    /* Gem check: 0x52 tris with small tri_size (must NOT be misclassified as IRIS) */
+    ft_classify_draw(0x52 * 3, 0, 0, 0, DEPTH_WRITE, 0.015f, 0x52, 1.0f, 0,
+                     &part, &lit, &add, &dancer, &tri_sz);
+    assert(part == FT_PART_GEM && dancer > 0.5f);
+    /* Buckle check: 0x10 tris after 0xA4 */
+    ft_classify_draw(0x10 * 3, 0, 0, 0, DEPTH_WRITE, 0.01f, 0x10, 1.0f, 0xA4,
+                     &part, &lit, &add, &dancer, &tri_sz);
+    assert(part == FT_PART_BUCKLE);
+    /* Skirt check: 0x8A tris after 0x10 */
+    ft_classify_draw(0x8A * 3, 0, 0, 0, DEPTH_WRITE, 0.01f, 0x8A, 1.0f, 0x10,
+                     &part, &lit, &add, &dancer, &tri_sz);
+    assert(part == FT_PART_SKIRT);
+    /* Flat 2D draw (tris_3d == 0) must not be lit */
+    ft_classify_draw(0x4E * 3, 0, 0, 0, DEPTH_WRITE, 0.005f, 0, 1.0f, 0,
+                     &part, &lit, &add, &dancer, &tri_sz);
+    assert(lit < 0.5f && dancer < 0.5f);
     printf("test_ftshader: PASS\n");
 }
 

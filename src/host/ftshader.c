@@ -102,8 +102,42 @@ static uint32_t hash_q(int32_t x, int32_t y, int32_t z) {
     return h;
 }
 
-void ft_compute_normals(const vertex *v, int first, int count, const float proj[4], float (*out_n)[3], float *out_tri_size) {
-    if (out_tri_size) *out_tri_size = 0.0f;
+void ft_fit_depth_proj(const vertex *v, int count, float proj[4]) {
+    if (!v || count < 3) return;
+    const int tris = count / 3;
+    const vertex *v_near = NULL;
+    const vertex *v_far = NULL;
+    for (int t = 0; t < tris; t++) {
+        const vertex *a = &v[t * 3];
+        const vertex *b = &v[t * 3 + 1];
+        const vertex *c = &v[t * 3 + 2];
+        const float w0 = a->pos[3];
+        const float tol = fabsf(w0) * 1e-5f;
+        if (!(fabsf(b->pos[3] - w0) > tol || fabsf(c->pos[3] - w0) > tol)) continue;
+        const vertex *vs[3] = { a, b, c };
+        for (int k = 0; k < 3; k++) {
+            const float w = vs[k]->pos[3];
+            if (w <= 0.001f) continue;
+            if (!v_near || w < v_near->pos[3]) v_near = vs[k];
+            if (!v_far || w >= v_far->pos[3]) v_far = vs[k];
+        }
+    }
+    if (v_near && v_far && v_near->pos[3] * 1.001f < v_far->pos[3]) {
+        const float inv_far = 1.0f / v_far->pos[3];
+        const float inv_near = 1.0f / v_near->pos[3];
+        const float z_near = (v_near->pos[2] / 65535.0f) * inv_near;
+        const float z_far = (v_far->pos[2] / 65535.0f) * inv_far;
+        const float B = (z_near - z_far) / (inv_near - inv_far);
+        const float A = z_near - B * inv_near;
+        proj[2] = A;
+        proj[3] = B;
+    }
+}
+
+void ft_compute_normals(const vertex *v, int first, int count, const float proj[4], float (*out_n)[3],
+                        float *out_avg_area, int *out_3d_tris) {
+    if (out_avg_area) *out_avg_area = 0.0f;
+    if (out_3d_tris) *out_3d_tris = 0;
     if (!v || !out_n || count < 3) {
         if (out_n && count > 0) {
             for (int i = 0; i < count; i++) {
@@ -116,7 +150,8 @@ void ft_compute_normals(const vertex *v, int first, int count, const float proj[
     }
 
     const int tris = count / 3;
-    float edge_sum = 0.0f;
+    double area_sum = 0.0;
+    int tris_3d = 0;
 
     /* Pick a power-of-two table large enough for welding without excessive memory. */
     int cap = 16;
@@ -126,6 +161,22 @@ void ft_compute_normals(const vertex *v, int first, int count, const float proj[
 
     for (int t = 0; t < tris; t++) {
         const int i0 = t * 3;
+        const float w0 = v[first + i0].pos[3];
+        const float w1 = v[first + i0 + 1].pos[3];
+        const float w2 = v[first + i0 + 2].pos[3];
+        const float tol = fabsf(w0) * 1e-5f;
+        const int is_3d = (fabsf(w1 - w0) > tol) || (fabsf(w2 - w0) > tol);
+
+        if (!is_3d) {
+            for (int k = 0; k < 3; k++) {
+                out_n[i0 + k][0] = 0.0f;
+                out_n[i0 + k][1] = 0.0f;
+                out_n[i0 + k][2] = 0.0f;
+            }
+            continue;
+        }
+        tris_3d++;
+
         float p0[3], p1[3], p2[3];
         view_pos(&v[first + i0],     proj, p0);
         view_pos(&v[first + i0 + 1], proj, p1);
@@ -133,17 +184,13 @@ void ft_compute_normals(const vertex *v, int first, int count, const float proj[
 
         const float e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
         const float e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
-        const float e3x = p2[0] - p1[0], e3y = p2[1] - p1[1], e3z = p2[2] - p1[2];
 
         const float nx = e1y * e2z - e1z * e2y;
         const float ny = e1z * e2x - e1x * e2z;
         const float nz = e1x * e2y - e1y * e2x;
 
-        const float l1 = sqrtf(e1x * e1x + e1y * e1y + e1z * e1z);
-        const float l2 = sqrtf(e2x * e2x + e2y * e2y + e2z * e2z);
-        const float l3 = sqrtf(e3x * e3x + e3y * e3y + e3z * e3z);
-        const float w = fabsf(p0[2] + p1[2] + p2[2]) / 3.0f;
-        if (w > 1e-4f) edge_sum += ((l1 + l2 + l3) / 3.0f) / w;
+        const float area2 = sqrtf(nx * nx + ny * ny + nz * nz);
+        if (area2 > 1e-12f && isfinite(area2)) area_sum += (double)(area2 * 0.5f);
 
         const float *ps[3] = { p0, p1, p2 };
         for (int k = 0; k < 3; k++) {
@@ -201,18 +248,26 @@ void ft_compute_normals(const vertex *v, int first, int count, const float proj[
         } else {
             out_n[i][0] = 0.0f;
             out_n[i][1] = 0.0f;
-            out_n[i][2] = 1.0f;
+            out_n[i][2] = 0.0f;
         }
     }
 
     free(table);
-    if (out_tri_size) *out_tri_size = tris > 0 ? edge_sum / (float)tris : 0.0f;
+    if (out_avg_area) *out_avg_area = tris_3d > 0 ? (float)(area_sum / (double)tris_3d) : 0.0f;
+    if (out_3d_tris) *out_3d_tris = tris_3d;
 }
 
-void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant, uint8_t depth, float tri_size,
-                      int prev_tris, float prev_avg_edge,
-                      int *out_part, float *out_lit, float *out_additive, float *out_dancer) {
-    (void)prev_avg_edge;
+static float dancer_from_tri_size(float tri_size) {
+    const float v = sqrtf(fmaxf(tri_size, 1e-6f) * 5.0f);
+    float d = 1.0f - v * 0.6666667f;
+    if (d < 0.0f) d = 0.0f;
+    if (d > 1.0f) d = 1.0f;
+    return d;
+}
+
+void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant, uint8_t depth,
+                      float avg_area, int tris_3d, float scale, int prev_tris,
+                      int *out_part, float *out_lit, float *out_additive, float *out_dancer, float *out_tri_size) {
     const int tris = count / 3;
     const int blend_on = (blend & BLEND_ON) != 0;
     const int dst_f = (blend >> 8) & 0xF;
@@ -224,24 +279,33 @@ void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant,
     int part = FT_PART_OTHER;
     float lit = 0.0f;
     float dancer = 0.0f;
+    float tri_size = scale * avg_area;
 
-    if (!through && tris >= 1 && !additive && depth_write) {
+    if (!through && tris_3d > 0 && !additive && depth_write) {
         lit = 1.0f;
-        /* Heuristics matching ftshader.dll FUN_1d23d4e20: */
-        if (tris == 0x4E) {
-            part = (tri_size < 0.007f) ? FT_PART_BROW : FT_PART_OTHER;
-            dancer = 1.0f;
-        } else if (tris == 0x52) {
-            part = (tri_size < 0.022f) ? FT_PART_IRIS : (prev_tris == 0xA4 ? FT_PART_SKIRT : FT_PART_OTHER);
-            dancer = 1.0f;
-        } else if (tris == 0x8A && prev_tris == 0x10) {
-            part = FT_PART_BUCKLE;
-            dancer = 1.0f;
-        } else if (tris == 0x35C || tris == 0x35C0 || tris == 0x198 || tris == 0x1980) {
-            part = FT_PART_GEM;
-            dancer = 1.0f;
-        } else if (tris >= 40 && tri_size > 0.0f && tri_size < 0.085f) {
-            dancer = 1.0f;
+        /* Exact classification rules from ftshader.dll FUN_1d23d4e20: */
+        if (tris == 0x10 && prev_tris == 0x4E && avg_area > 1e-6f) {
+            tri_size = 0.0128f;
+            dancer = dancer_from_tri_size(tri_size);
+            part = (dancer >= 0.5f) ? FT_PART_IRIS : FT_PART_OTHER;
+        } else {
+            if (tris == 0x35C0 || tris == 0x1980) {
+                tri_size *= 16.0f;
+            }
+            dancer = dancer_from_tri_size(tri_size);
+            if (dancer >= 0.5f) {
+                if (tris == 0x35C || tris == 0x35C0) tri_size = 0.034f;
+                else if (tris == 0x198 || tris == 0x1980) tri_size = 0.0118f;
+            }
+            if (tris == 0x4E) {
+                part = (tri_size < 0.007f) ? FT_PART_BROW : FT_PART_OTHER;
+            } else if (tris == 0x52) {
+                part = (tri_size < 0.022f) ? FT_PART_GEM : FT_PART_OTHER;
+            } else if (tris == 0x10 && prev_tris == 0xA4) {
+                part = FT_PART_BUCKLE;
+            } else if (tris == 0x8A && prev_tris == 0x10) {
+                part = FT_PART_SKIRT;
+            }
         }
     }
 
@@ -249,4 +313,5 @@ void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant,
     if (out_lit) *out_lit = lit;
     if (out_additive) *out_additive = (!through && additive) ? 1.0f : 0.0f;
     if (out_dancer) *out_dancer = dancer;
+    if (out_tri_size) *out_tri_size = tri_size;
 }

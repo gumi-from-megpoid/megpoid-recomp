@@ -67,13 +67,18 @@ void ft_proj_for(float aspect, float fov_deg, float out[4]);
 /* Fill an ft_effect with FT_DEFAULTS and the given viewport / target dimensions. */
 void ft_effect_defaults(ft_effect *fx, const float proj[4], const double view[4], int tw, int th, int frame_index);
 
-/* Compute smooth welded view-space normals and mean triangle edge size for a triangle list draw.
- * `out_n` must have room for `count` normals (indexed 0..count-1 relative to `first`). */
-void ft_compute_normals(const vertex *v, int first, int count, const float proj[4], float (*out_n)[3], float *out_tri_size);
+/* Fit PSP depth projection (proj[2]=A, proj[3]=B where z/w = A + B/w) from non-flat 3D vertices.
+ * Matches ftshader.dll FUN_1d23d2db0. */
+void ft_fit_depth_proj(const vertex *v, int count, float proj[4]);
 
-/* Classify a draw into FT_PART_*, lit, additive, and dancer flags (from FUN_1d23d4e20). */
-void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant, uint8_t depth, float tri_size,
-                      int prev_tris, float prev_avg_edge,
-                      int *out_part, float *out_lit, float *out_additive, float *out_dancer);
+/* Compute smooth welded view-space normals, mean 3D triangle area, and count of non-flat 3D triangles.
+ * `out_n` must have room for `count` normals (indexed 0..count-1 relative to `first`). */
+void ft_compute_normals(const vertex *v, int first, int count, const float proj[4], float (*out_n)[3],
+                        float *out_avg_area, int *out_3d_tris);
+
+/* Classify a draw into FT_PART_*, lit, additive, dancer, and calibrated tri_size (from FUN_1d23d4e20). */
+void ft_classify_draw(int count, int through, uint32_t blend, uint32_t constant, uint8_t depth,
+                      float avg_area, int tris_3d, float scale, int prev_tris,
+                      int *out_part, float *out_lit, float *out_additive, float *out_dancer, float *out_tri_size);
 
 #endif

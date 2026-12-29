@@ -31,6 +31,9 @@ typedef enum {
     SET_FT_SHADER,     /* 0 original, 1 Project Diva Future Tone style shader */
     SET_DIVA_SOUND,    /* 0 original note sound, 1 Project DIVA note sound (DivaNoteSound.VAG) */
     SET_UPDATE_SILENCE,/* 0 check GitHub releases on launch, 1 silence update prompt forever */
+    SET_VOL_BGM,       /* 0..10: BGM volume in 10% steps */
+    SET_VOL_SE,        /* 0..10: Menu SE volume in 10% steps */
+    SET_VOL_GAME_SE,   /* 0..10: Rhythm game SE volume in 10% steps */
     SET_COUNT
 } setting;
 

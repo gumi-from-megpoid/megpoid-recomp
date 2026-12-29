@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
         bimv *b = got == n ? bimv_read(d, n) : NULL;
         if (b && named(b, "UserControl")) {
             pages++;
-            const int had = lists(b), red = choosable(b), cut = named(b, "StartMenu_DataIns") || named(b, "Menu_DLC_select") || named(b, "Option_dis_select");
+            const int had = lists(b), red = choosable(b), cut = named(b, "StartMenu_DataIns") || named(b, "Menu_DLC_select") || named(b, "Option_dis_select") || named(b, "0700_Option.xaml.bim");
             if (page_edit(b)) {
                 changed++;
                 size_t size;
@@ -65,7 +65,7 @@ int main(int argc, char **argv) {
                 bimv_free(alone);
                 bimv *again = bimv_read(w, size);
                 if (!again) fail("cannot be read back");
-                else if (named(again, "StartMenu_DataIns") || named(again, "Menu_DLC_select") || named(again, "Option_dis_select")) fail("still has what was to go");
+                else if (named(again, "StartMenu_DataIns") || named(again, "Menu_DLC_select") || named(again, "Option_dis_select") || named(again, "0700_Option.xaml.bim")) fail("still has what was to go");
                 bimv_free(again);
                 if (getenv("PAGES")) { char p[1024]; snprintf(p, sizeof p, "%s/%s", getenv("PAGES"), strrchr(argv[i], '/') + 1); f = fopen(p, "wb"); if (f) { fwrite(w, 1, size, f); fclose(f); } }
                 free(w);

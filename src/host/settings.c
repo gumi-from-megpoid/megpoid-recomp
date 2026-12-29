@@ -34,6 +34,9 @@ const setting_kind SETTINGS[SET_COUNT] = {
     [SET_FT_SHADER]      = { "ft_shader", 0, 2 },
     [SET_DIVA_SOUND]     = { "diva_note_sound", 0, 2 },
     [SET_UPDATE_SILENCE] = { "update_silence", 0, 2 },
+    [SET_VOL_BGM]        = { "bgm_volume", 10, 11 },
+    [SET_VOL_SE]         = { "se_volume", 10, 11 },
+    [SET_VOL_GAME_SE]    = { "game_se_volume", 10, 11 },
 };
 
 #define LINES 256

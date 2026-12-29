@@ -902,6 +902,31 @@ static void draw_shape(CGContextRef c, const char *name, CGFloat x0, CGFloat y0,
                 CGContextStrokeRect(c, bar);
             }
         }
+    } else if (!strcmp(name, "rscore")) {
+        /* Sharp HD vector version of the chunky blocky results-screen digits 0..9 (128x16 sheet). */
+        static const float T = 1.0f, A = 5.0f, M = 6.4f, N = 8.4f, U = 9.8f, B = 14.0f;
+        static const float BAR[][4] = {
+            /* 0 */ { 1.2f, T, 3.3f, B }, { 6.7f, T, 8.8f, B }, { 1.2f, T, 8.8f, 5.2f }, { 1.2f, 9.8f, 8.8f, B },
+            /* 1 */ { 12.0f, T, 15.8f, 4.8f }, { 13.5f, T, 15.8f, B },
+            /* 2 */ { 19.2f, T, 26.8f, A }, { 24.5f, T, 26.8f, N }, { 19.2f, M, 26.8f, N }, { 19.2f, M, 21.6f, B }, { 19.2f, U, 26.8f, B },
+            /* 3 */ { 30.2f, T, 37.8f, A }, { 30.2f, M, 37.8f, N }, { 30.2f, U, 37.8f, B }, { 35.5f, T, 37.8f, B },
+            /* 4 */ { 41.2f, T, 43.6f, 9.6f }, { 41.2f, 5.6f, 48.8f, 9.6f }, { 46.5f, T, 48.8f, B },
+            /* 5 */ { 52.2f, T, 59.8f, A }, { 52.2f, T, 54.5f, N }, { 52.2f, M, 59.8f, N }, { 57.5f, M, 59.8f, B }, { 52.2f, U, 59.8f, B },
+            /* 6 */ { 63.2f, T, 70.8f, A }, { 63.2f, T, 65.5f, B }, { 63.2f, M, 70.8f, N }, { 68.5f, M, 70.8f, B }, { 63.2f, U, 70.8f, B },
+            /* 7 */ { 74.2f, T, 81.8f, 5.4f }, { 79.5f, T, 81.8f, B },
+            /* 8 */ { 85.2f, T, 92.8f, A }, { 85.2f, M, 92.8f, N }, { 85.2f, U, 92.8f, B }, { 85.2f, T, 87.5f, B }, { 90.5f, T, 92.8f, B },
+            /* 9 */ { 96.2f, T, 103.8f, A }, { 96.2f, T, 98.5f, 9.2f }, { 96.2f, 6.8f, 103.8f, 9.2f }, { 101.5f, T, 103.8f, B },
+        };
+        const CGFloat round = 1.0;
+        CGContextSetLineJoin(c, kCGLineJoinRound);
+        cg_fill_colour(c, white);
+        cg_stroke_colour(c, white);
+        CGContextSetLineWidth(c, round);
+        for (size_t i = 0; i < sizeof BAR / sizeof *BAR; i++) {
+            const CGRect bar = CGRectInset(CGRectMake(x0 + BAR[i][0], y0 + BAR[i][1], BAR[i][2] - BAR[i][0], BAR[i][3] - BAR[i][1]), round / 2, round / 2);
+            CGContextFillRect(c, bar);
+            CGContextStrokeRect(c, bar);
+        }
     } else if (!strcmp(name, "note")) {
         /* In a room of 16 by 17. */
         CGMutablePathRef m = CGPathCreateMutable();

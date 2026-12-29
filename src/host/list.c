@@ -53,6 +53,7 @@
 
 #define STEP_US       100
 #define MOST_US       30000        /* no more, whatever it is doing */
+#define WAIT_DRAW_US  4000         /* don't stall the UI thread for a whole frame waiting on GE */
 #define MOST          64
 
 static uint32_t g_changed[MOST];
@@ -96,7 +97,7 @@ static uint32_t find_part(uint32_t page, uint32_t part) {
  * disc of the PSP was never that fast. */
 static void wait_for_drawing(void) {
     const psp_cpu_state keep = psp_cpu;
-    for (int us = 0; us < MOST_US; us += STEP_US) {
+    for (int us = 0; us < WAIT_DRAW_US; us += STEP_US) {
         psp_cpu.r[4] = 1;
         psp_hle_call(DRAW_SYNC);
         if (psp_cpu.r[2] != DRAWING) break;
@@ -108,6 +109,12 @@ static void wait_for_drawing(void) {
 static void load(uint32_t page, uint32_t part, uint32_t at, const uint32_t *pictures, int count) {
     if (psp_read8(page + BUSY) || psp_read8(part + PART_STATE) & (PART_ASKED | PART_LOADING | PART_NEW)) return;
     if (!psp_read32(page + LOADER) || !call(PAGE_MAY_LOAD, page, 0, 0, 0)) return;
+    int any_shown = 0;
+    for (int i = 0; i < count; i++) {
+        const uint32_t p = pictures[i];
+        if (psp_read32(p + PART) == part && (psp_read8(p + STATE) & SHOWN)) { any_shown = 1; break; }
+    }
+    if (!any_shown) return;
     wait_for_drawing();
     for (int i = 0; i < count; i++) {
         const uint32_t p = pictures[i];
@@ -147,9 +154,16 @@ int list_on_page(void) {
     again = 1;
     call(PAGE_FRAME, page, 0, 0, 0);
     again = 0;
+    uint32_t done[MOST];
+    int n_done = 0;
     for (int i = 0; i < count; i++) {
         const uint32_t part = psp_read32(pictures[i] + PART), at = find_part(page, part);
-        if (at && psp_read8(pictures[i] + STATE) & WANTED) load(page, part, at, pictures, count);
+        if (!at || !(psp_read8(pictures[i] + STATE) & WANTED)) continue;
+        int seen = 0;
+        for (int k = 0; k < n_done; k++) if (done[k] == part) { seen = 1; break; }
+        if (seen) continue;
+        if (n_done < MOST) done[n_done++] = part;
+        load(page, part, at, pictures, count);
     }
     return 1;
 }

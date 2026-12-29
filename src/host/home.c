@@ -9,7 +9,7 @@
 #include <psprecomp/dispatch.h>
 
 /* The items' places, as page.c leaves them. */
-enum { ITEM_ONLINE = 2, ITEM_SETTINGS = 8, ITEM_RANKS = 9 };
+enum { ITEM_SETTINGS = 0, ITEM_ONLINE = 2, ITEM_RANKS = 8 };
 #define CHOSEN 0x08889664u          /* which one it was, from what the hook is given */
 
 static int g_settings;

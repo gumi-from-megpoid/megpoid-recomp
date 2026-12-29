@@ -138,27 +138,30 @@ static int option_menu(bimv *root) {
  * IsHitTestVisible has to stay: a text without it turns red once it was chosen. */
 static void no_depth(bimv *e) { if (!strcmp(kind(e), "TextBlock")) drop(e, "Canvas.ZIndex"); }
 
-/* The main menu: buttons for the settings and the online ranking, after the last one, and the co-op is one way of two to play online.
- * What an item does by itself is in a list of its own; the new ones have none: see home.c. */
+/* The main menu: the old Options button becomes Settings in place (keeping the other indices and the starting
+ * cursor), a button for the online ranking goes after the last one, and the co-op is one way of two to play online.
+ * What an item does by itself is in a list of its own; the replaced and new ones have none: see home.c. */
 static int game_menu(bimv *root) {
-    bimv *box = find(root, "listbox"), *last = find(root, "_8"), *online = find(root, "__3");
-    if (!box || !inside(box) || !last || !online || find(root, "_9")) return 0;
-    static const struct { const char *name, *inner, *text; } NEW[] = {
-        { "_9", "__9", "\x83\x56\x83\x58\x83\x65\x83\x80\x90\xDD\x92\xE8" },         /* Settings */
-        { "_10", "__10", "\x83\x89\x83\x93\x83\x4C\x83\x93\x83\x4F" },               /* Ranking */
-    };
-    for (size_t n = 0; n < sizeof NEW / sizeof *NEW; n++) {
-        bimv *item = bimv_copy(last), *in = inside(item);
-        for (int i = 0; in && i < in->count; i++) if (strcmp(kind(in->item[i]), "TextBlock")) take(in, i--);
-        bimv *text = find(item, "__8");
-        if (!text) { bimv_free(item); return 0; }
-        bimv_set(with(item), "Name", bimv_string(NEW[n].name));
-        bimv_set(with(text), "Name", bimv_string(NEW[n].inner));
-        bimv_set(with(text), "Text", bimv_string(NEW[n].text));
-        bimv_add(inside(box), item);
+    bimv *box = find(root, "listbox"), *opt = find(root, "_1"), *opt_text = find(root, "__1");
+    bimv *last = find(root, "_8"), *online = find(root, "__3");
+    if (!box || !inside(box) || !opt || !opt_text || !last || !online || find(root, "_9")) return 0;
+    for (bimv *in = inside(opt); in; ) {
+        int i = 0;
+        while (i < in->count && !strcmp(kind(in->item[i]), "TextBlock")) i++;
+        if (i == in->count) break;
+        take(in, i);
     }
+    bimv_set(with(opt_text), "Text", bimv_string("\x83\x56\x83\x58\x83\x65\x83\x80\x90\xDD\x92\xE8"));                  /* Settings */
+    bimv *item = bimv_copy(last), *in = inside(item);
+    for (int i = 0; in && i < in->count; i++) if (strcmp(kind(in->item[i]), "TextBlock")) take(in, i--);
+    bimv *text = find(item, "__8");
+    if (!text) { bimv_free(item); return 0; }
+    bimv_set(with(item), "Name", bimv_string("_9"));
+    bimv_set(with(text), "Name", bimv_string("__9"));
+    bimv_set(with(text), "Text", bimv_string("\x83\x89\x83\x93\x83\x4C\x83\x93\x83\x4F"));                            /* Ranking */
+    bimv_add(inside(box), item);
     each(box, no_depth);
-    bimv_set(with(online), "Text", bimv_string("\x83\x49\x83\x93\x83\x89\x83\x43\x83\x93\x83\x76\x83\x8C\x83\x43"));      /* Online Play */
+    bimv_set(with(online), "Text", bimv_string("\x83\x49\x83\x93\x83\x89\x83\x43\x83\x93\x83\x76\x83\x8C\x83\x43"));  /* Online Play */
     return 1;
 }
 
