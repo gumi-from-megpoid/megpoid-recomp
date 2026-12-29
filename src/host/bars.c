@@ -1,6 +1,7 @@
 #include "bars.h"
 #include "look.h"
 #include "notes.h"
+#include "settings.h"
 #include "../port/port.h"
 
 #include <psprecomp/mem.h>
@@ -216,7 +217,10 @@ static void lay(sheet *s, int which, float x0, float y0, float x1, float y1) {
 }
 
 int bars_overs(gpu_over *out, int room, const double at[4], int w, int h, double when) {
-    sheet s = { out, 0, room, w, h, at[0], at[1], at[2] / 480, at[3] / 272 };
+    const int aspect43 = settings_get(SET_ASPECT) == 2;
+    const double bh = aspect43 ? at[3] * (272.0 / 360.0) : at[3];
+    const double by = aspect43 ? at[1] + (at[3] - bh) / 2.0 : at[1];
+    sheet s = { out, 0, room, w, h, at[0], by, at[2] / 480, bh / 272 };
     pthread_mutex_lock(&g_lock);
     if (g_fresh) {
         for (int i = 0; i < PICTURES; i++) { if (g_used[i]) gpu_texture_free(g_used[i]); g_used[i] = g_new[i]; g_new[i] = NULL; }

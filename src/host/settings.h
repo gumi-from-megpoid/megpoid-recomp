@@ -34,6 +34,7 @@ typedef enum {
     SET_VOL_BGM,       /* 0..10: BGM volume in 10% steps */
     SET_VOL_SE,        /* 0..10: Menu SE volume in 10% steps */
     SET_VOL_GAME_SE,   /* 0..10: Rhythm game SE volume in 10% steps */
+    SET_SONG_FIX,      /* 0 original song timings, 1 SongFixV0.1 BPM timing fix */
     SET_COUNT
 } setting;
 

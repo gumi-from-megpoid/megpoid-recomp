@@ -37,6 +37,7 @@ const setting_kind SETTINGS[SET_COUNT] = {
     [SET_VOL_BGM]        = { "bgm_volume", 10, 11 },
     [SET_VOL_SE]         = { "se_volume", 10, 11 },
     [SET_VOL_GAME_SE]    = { "game_se_volume", 10, 11 },
+    [SET_SONG_FIX]       = { "song_timing_fix", 1, 2 },
 };
 
 #define LINES 256

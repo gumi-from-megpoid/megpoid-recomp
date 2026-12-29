@@ -77,8 +77,10 @@ typedef struct frame {
     draw *draws;
     int count, room;
     vertex *v;
+    vertex *v43;                 /* Vert+ 4:3 (480x360) transformed copy, built on demand */
     int vertices, vertex_room;
     gpu_vertices *buffer;        /* `v` for the GPU, once it was wanted */
+    gpu_vertices *buffer43;      /* `v43` for the GPU, once it was wanted */
     struct frame *from;          /* the frame `was` is about */
     double start, length;        /* when it is shown, and how long the way to it takes */
 } frame;
@@ -148,8 +150,10 @@ static void frame_drop(frame *f) {
         frame *from = f->from;
         for (int i = 0; i < f->count; i++) art_drop(f->draws[i].picture);
         if (f->buffer) gpu_vertices_free(f->buffer);
+        if (f->buffer43) gpu_vertices_free(f->buffer43);
         free(f->draws);
         free(f->v);
+        free(f->v43);
         free(f);
         f = from;
     }
@@ -902,16 +906,143 @@ static int g_ft_draw_cap;
 static int g_ft_frame;
 static float g_ft_scale = 1.0f;
 
-static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when, const double at[4], int filter) {
+/* True 4:3 (480x360 Vert+) transform. All 3 GPU backends map PSP clip coords
+ * via (p.x/240 - p.w, p.w - p.y/136). Scaling 3D/centered UI vertically by K = 272/360
+ * gives 1:1 square pixels and true Vert+ FOV expansion, while full-screen backgrounds
+ * cover-scale uniformly and top/bottom HUD bars anchor cleanly to the 4:3 edges. */
+#define K43    (272.0f / 360.0f)
+#define INVK43 (360.0f / 272.0f)
+
+static void transform_43(vertex *q, int count, int mode) {
+    for (int i = 0; i < count; i++) {
+        const float w = q[i].pos[3];
+        if (mode == 1) {
+            /* Uniform cover scale for full-screen 2D textured backgrounds */
+            q[i].pos[0] = 240.0f * w + (q[i].pos[0] - 240.0f * w) * INVK43;
+        } else if (mode == 2) {
+            /* Top-anchored 1:1 square pixels (top bar HUD) */
+            q[i].pos[1] = q[i].pos[1] * K43;
+        } else if (mode == 3) {
+            /* Bottom-anchored 1:1 square pixels (in-song lyrics/status bar) */
+            q[i].pos[1] = 272.0f * w - (272.0f * w - q[i].pos[1]) * K43;
+        } else if (mode == 4) {
+            /* Centered Vert+ 1:1 square pixels (3D scene + centered 2D UI) */
+            q[i].pos[1] = 136.0f * w + (q[i].pos[1] - 136.0f * w) * K43;
+        }
+        /* mode == 0: leave full-screen solid clear/fade untouched */
+    }
+}
+
+static int is_bg_tile(float x0, float y0, float x1, float y1) {
+    const float w = x1 - x0, h = y1 - y0;
+    /* Strip tile: 256x32 or 256x16 aligned to x in {0, 256} and y = 32k */
+    if ((fabsf(x0) < 0.5f || fabsf(x0 - 256.0f) < 0.5f) && fabsf(w - 256.0f) < 1.0f &&
+        y0 >= -0.5f && fabsf(fmodf(y0 + 0.25f, 32.0f) - 0.25f) < 1.0f &&
+        (fabsf(h - 32.0f) < 1.0f || fabsf(h - 16.0f) < 1.0f)) return 1;
+    /* Grid tile: 64x64 aligned to x = 64k, y = 64k (32-wide right edge at 448, 16-tall bottom edge at 256) */
+    if (x0 >= -0.5f && y0 >= -0.5f &&
+        fabsf(fmodf(x0 + 0.25f, 64.0f) - 0.25f) < 1.0f &&
+        fabsf(fmodf(y0 + 0.25f, 64.0f) - 0.25f) < 1.0f &&
+        (fabsf(w - 64.0f) < 1.0f || (fabsf(x0 - 448.0f) < 1.0f && fabsf(w - 32.0f) < 1.0f)) &&
+        (fabsf(h - 64.0f) < 1.0f || (fabsf(y0 - 256.0f) < 1.0f && fabsf(h - 16.0f) < 1.0f))) return 1;
+    return 0;
+}
+
+static void build_43(frame *f) {
+    if (!f || !f->vertices || f->buffer43) return;
+    if (!f->v43) {
+        f->v43 = malloc((size_t)f->vertices * sizeof *f->v43);
+        if (!f->v43) return;
+        memcpy(f->v43, f->v, (size_t)f->vertices * sizeof *f->v43);
+
+        typedef struct { float x0, y0, x1, y1; uint8_t valid, flat, mode; } b43_info;
+        static b43_info *info;
+        static int info_cap;
+        if (f->count > info_cap) {
+            info_cap = f->count + 256;
+            if (!(info = realloc(info, (size_t)info_cap * sizeof *info))) abort();
+        }
+        const int in_song = stage_where() == AT_SONG;
+        for (int i = 0; i < f->count; i++) {
+            const draw *d = &f->draws[i];
+            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+            int valid = 0;
+            for (int k = 0; k < d->count; k++) {
+                const vertex *vv = &f->v[d->first + k];
+                if (vv->pos[3] <= 1e-4f) continue;
+                const float x = vv->pos[0] / vv->pos[3], y = vv->pos[1] / vv->pos[3];
+                if (x < x0) x0 = x; if (x > x1) x1 = x;
+                if (y < y0) y0 = y; if (y > y1) y1 = y;
+                valid = 1;
+            }
+            const int flat = d->through || is_flat(f, d);
+            uint8_t mode = 4; /* default: centered Vert+ */
+            if (valid && flat) {
+                if (!d->picture && x0 <= 2.0f && x1 >= 478.0f && y0 <= 2.0f && y1 >= 270.0f) {
+                    mode = 0; /* full-screen solid clear/fade */
+                } else if (d->picture && x0 <= 4.0f && x1 >= 476.0f && y0 <= 4.0f && y1 >= 268.0f &&
+                           d->scissor[1] <= 4 && d->scissor[3] >= 268) {
+                    mode = 1; /* full-screen 2D textured background (single quad) */
+                } else if (y0 >= -12.0f && x0 >= 280.0f && d->scissor[3] >= 268 &&
+                           (y1 <= 40.0f || (y1 <= 56.0f && (x1 - x0) <= 34.0f && (y1 - y0) <= 44.0f && x0 >= 330.0f))) {
+                    mode = 2; /* top-right HUD hint bar (all icons + text + orange tab together) */
+                } else if (in_song && y0 >= 236.0f && y1 <= 278.0f && d->scissor[1] <= 4) {
+                    mode = 3; /* bottom-edge HUD bar during gameplay */
+                }
+            }
+            info[i] = (b43_info){ x0, y0, x1, y1, (uint8_t)valid, (uint8_t)flat, mode };
+        }
+        /* Detect full-screen 2D backgrounds sliced into grid-aligned 256x32 strips or 64x64 tiles. */
+        for (int i = 0; i < f->count; ) {
+            const draw *d = &f->draws[i];
+            const b43_info *bi = &info[i];
+            if (!bi->valid || !bi->flat || !d->picture || d->scissor[1] > 4 || d->scissor[3] < 268 ||
+                !is_bg_tile(bi->x0, bi->y0, bi->x1, bi->y1)) {
+                i++;
+                continue;
+            }
+            int j = i;
+            float ux0 = bi->x0, uy0 = bi->y0, ux1 = bi->x1, uy1 = bi->y1;
+            while (j < f->count) {
+                const draw *dj = &f->draws[j];
+                const b43_info *bj = &info[j];
+                if (!bj->valid || !bj->flat || !dj->picture || dj->scissor[1] > 4 || dj->scissor[3] < 268 ||
+                    dj->blend != d->blend || !is_bg_tile(bj->x0, bj->y0, bj->x1, bj->y1)) break;
+                if (bj->x0 < ux0) ux0 = bj->x0; if (bj->x1 > ux1) ux1 = bj->x1;
+                if (bj->y0 < uy0) uy0 = bj->y0; if (bj->y1 > uy1) uy1 = bj->y1;
+                j++;
+            }
+            if (j - i >= 2 && ux0 <= 4.0f && ux1 >= 476.0f && uy0 <= 4.0f && uy1 >= 268.0f) {
+                for (int k = i; k < j; k++) info[k].mode = 1;
+            }
+            i = j > i ? j : i + 1;
+        }
+        for (int i = 0; i < f->count; i++) {
+            const draw *d = &f->draws[i];
+            transform_43(f->v43 + d->first, d->count, info[i].mode);
+            if (d->apart >= 0) transform_43(f->v43 + d->apart, d->count, info[i].mode);
+        }
+    }
+    f->buffer43 = gpu_vertices_new(f->v43, f->vertices);
+}
+
+static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when, const double at[4], int filter, int aspect43) {
     static gpu_draw *draws;
     static int room;
     if (!f->vertices) return;
     if (f->count > room && !(draws = realloc(draws, (size_t)(room = f->count + 1024) * sizeof *draws))) abort();
-    if (!f->buffer) f->buffer = gpu_vertices_new(f->v, f->vertices);
-    if (from && !from->buffer && from->vertices) from->buffer = gpu_vertices_new(from->v, from->vertices);
-    if (!f->buffer) return;
-    p->now = f->buffer;
-    p->before = from && from->buffer ? from->buffer : f->buffer;
+    if (aspect43) {
+        build_43(f);
+        if (from && from->vertices) build_43(from);
+        if (!f->buffer43) return;
+    } else {
+        if (!f->buffer) f->buffer = gpu_vertices_new(f->v, f->vertices);
+        if (from && !from->buffer && from->vertices) from->buffer = gpu_vertices_new(from->v, from->vertices);
+        if (!f->buffer) return;
+    }
+    const vertex *verts = aspect43 ? f->v43 : f->v;
+    p->now = aspect43 ? f->buffer43 : f->buffer;
+    p->before = aspect43 ? (from && from->buffer43 ? from->buffer43 : f->buffer43) : (from && from->buffer ? from->buffer : f->buffer);
     p->draws = draws;
     float ft_scale = g_ft_scale;
     if (p->ft_on) {
@@ -926,13 +1057,13 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
         }
         p->ft_normals = g_ft_normals;
         p->ft_normal_count = f->vertices;
-        ft_fit_depth_proj(f->v, f->vertices, p->ft_proj);
+        ft_fit_depth_proj(verts, f->vertices, p->ft_proj);
         int scan_prev_tris = 0;
         for (int i = 0; i < f->count; i++) {
             const draw *d = &f->draws[i];
             float area = 0.0f;
             int tris_3d = 0;
-            ft_compute_normals(f->v, d->first, d->count, p->ft_proj, g_ft_normals + d->first, &area, &tris_3d);
+            ft_compute_normals(verts, d->first, d->count, p->ft_proj, g_ft_normals + d->first, &area, &tris_3d);
             g_ft_areas[i] = area;
             g_ft_3d_tris[i] = tris_3d;
             const int tris = d->count / 3;
@@ -952,14 +1083,16 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
     const int ft_debug = p->ft_on && getenv("MEGPOID_FT_DEBUG") != NULL;
     for (int i = 0; i < f->count; i++) {
         const draw *d = &f->draws[i];
+        const double sy0 = aspect43 && d->scissor[1] > 0 ? 136.0 + (d->scissor[1] - 136.0) * K43 : (double)d->scissor[1];
+        const double sy1 = aspect43 && d->scissor[3] < H ? 136.0 + (d->scissor[3] - 136.0) * K43 : fmin(H, (double)d->scissor[3]);
         const int x0 = (int)fmax(0, floor(at[0] + d->scissor[0] * sx + 0.5)), x1 = (int)fmin(p->tw, floor(at[0] + fmin(W, d->scissor[2]) * sx + 0.5));
-        const int y0 = (int)fmax(0, floor(at[1] + d->scissor[1] * sy + 0.5)), y1 = (int)fmin(p->th, floor(at[1] + fmin(H, d->scissor[3]) * sy + 0.5));
+        const int y0 = (int)fmax(0, floor(at[1] + sy0 * sy + 0.5)), y1 = (int)fmin(p->th, floor(at[1] + sy1 * sy + 0.5));
         if (x1 <= x0 || y1 <= y0) continue;
         gpu_texture *better = d->picture ? atomic_load(&d->picture->better) : NULL, *tex = better ? better : d->picture ? d->picture->own : NULL;
         const int larger = better ? d->picture->larger : 0;
         if (d->picture && !tex) continue;
         const int icon = music && d->apart >= 0;
-        const int moves = !icon && t < 1 && d->was >= 0 && from && from->buffer;
+        const int moves = !icon && t < 1 && d->was >= 0 && from && (aspect43 ? from->buffer43 : from->buffer);
         const int deep = !d->through && filter > 0, linear = larger || deep, sharp = !larger && deep && filter > 1;
         int ft_part = FT_PART_OTHER;
         float ft_lit = 0.0f, ft_add = 0.0f, ft_dancer = 0.0f, ft_tri = 0.0f;
@@ -972,7 +1105,7 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
             if (ft_debug && (ft_part == FT_PART_IRIS || ft_part == FT_PART_BROW || (d->count / 3) == 0x10 || (d->count / 3) == 0x4E)) {
                 float umin = 1e9f, umax = -1e9f, vmin = 1e9f, vmax = -1e9f;
                 for (int k = 0; k < d->count; k++) {
-                    const float u = f->v[d->first + k].uv[0], vv = f->v[d->first + k].uv[1];
+                    const float u = verts[d->first + k].uv[0], vv = verts[d->first + k].uv[1];
                     if (u < umin) umin = u; if (u > umax) umax = u;
                     if (vv < vmin) vmin = vv; if (vv > vmax) vmax = vv;
                 }
@@ -994,7 +1127,7 @@ static void lay_out(gpu_picture *p, frame *f, frame *from, float t, double when,
                          .cut = { x0, y0, x1 - x0, y1 - y0 },
                          .ft_part = ft_part, .ft_lit = ft_lit, .ft_additive = ft_add, .ft_dancer = ft_dancer, .ft_tri_size = ft_tri };
         if (icon && g_icon_log) {
-            const vertex *a = &f->v[d->first], *b = &f->v[d->first + d->count - 1];
+            const vertex *a = &verts[d->first], *b = &verts[d->first + d->count - 1];
             const float x0 = a->pos[0] / a->pos[3], x1 = b->pos[0] / b->pos[3], shift = (d->tick - tick) * d->per_tick;
             fprintf(g_icon_log, "%.6f %.6f %.3f %.3f %.3f %.3f %.6f\n", when, now_seconds(), d->tick, tick, (x0 + x1) / 2, shift, d->per_tick);
         }
@@ -1033,9 +1166,10 @@ static int draw_window(void *out, uint32_t *read, int w, int h, frame *f, float 
     while (p.samples > 1 && !gpu_can_sample(p.samples)) p.samples /= 2;
 
     /* A size of its own needs a picture in between; as sharp as the window does not. */
+    const int aspect = settings_get(SET_ASPECT), aspect43 = aspect == 2;
     const int fixed = look.resolution, twice = look.supersample;
     p.between = fixed || twice;
-    double iw = fixed ? W * fixed : at[2], ih = fixed ? H * fixed : at[3];
+    double iw = fixed ? W * fixed : at[2], ih = fixed ? (aspect43 ? W * fixed * 3.0 / 4.0 : H * fixed) : at[3];
     if (twice) { iw *= 2; ih *= 2; }
     const double large = fmax(iw, ih);
     if (large > 16384) { iw *= 16384 / large; ih *= 16384 / large; }
@@ -1046,15 +1180,20 @@ static int draw_window(void *out, uint32_t *read, int w, int h, frame *f, float 
     if (settings_get(SET_FT_SHADER)) {
         p.ft_on = 1;
         p.ft_frame = g_ft_frame++ & 63;
-        const float aspect = p.view[3] > 0 ? (float)(p.view[2] / p.view[3]) : (480.0f / 272.0f);
-        ft_proj_for(aspect, FT_DEFAULTS.fov, p.ft_proj);
+        if (aspect43) {
+            ft_proj_for(480.0f / 272.0f, FT_DEFAULTS.fov, p.ft_proj);
+            p.ft_proj[1] *= INVK43;
+        } else {
+            const float asp = p.view[3] > 0 ? (float)(p.view[2] / p.view[3]) : (480.0f / 272.0f);
+            ft_proj_for(asp, FT_DEFAULTS.fov, p.ft_proj);
+        }
     }
     /* While this is drawn, another picture may take it away from the frame: see take. */
     pthread_mutex_lock(&g_lock);
     frame *from = f ? f->from : NULL;
     frame_keep(from);
     pthread_mutex_unlock(&g_lock);
-    if (f) lay_out(&p, f, from, t, when, p.view, look.filter);
+    if (f) lay_out(&p, f, from, t, when, p.view, look.filter, aspect43);
 
     p.overs = bars_overs(p.over, GPU_OVERS - OVERLAYS, at, w, h, when);
     artwork *over[OVERLAYS];
@@ -1096,7 +1235,7 @@ void render_copy(const uint32_t *last, uint32_t arg) {
     pthread_mutex_lock(&g_drawing);
     frame *f = t->f;
     const int had = f->buffer != NULL;
-    lay_out(&p, f, NULL, 1, now_seconds(), p.view, settings_get(SET_FILTER));
+    lay_out(&p, f, NULL, 1, now_seconds(), p.view, settings_get(SET_FILTER), 0);
     gpu_texture *drawn = gpu_draw_texture(&p);
     if (!had && f->buffer) { gpu_vertices_free(f->buffer); f->buffer = NULL; }        /* more is drawn on it yet */
     pthread_mutex_unlock(&g_drawing);
